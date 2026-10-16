@@ -15,6 +15,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from provenance import read_result_csv
 import matplotlib
 matplotlib.use("QtAgg")
 import matplotlib.pyplot as plt
@@ -43,7 +44,7 @@ def main():
     rows = []
     datas = []
     for f in csvs:
-        df = pd.read_csv(f, skiprows=3)
+        df = read_result_csv(f)
         if "equivalent_diameter_area" not in df.columns:
             continue
         d = df["equivalent_diameter_area"].values.astype(float)

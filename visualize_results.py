@@ -9,6 +9,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from PIL import Image
+from provenance import read_result_csv
 
 plt.rcParams["font.sans-serif"] = ["SimHei", "Microsoft YaHei", "Arial"]
 plt.rcParams["axes.unicode_minus"] = False
@@ -50,8 +51,8 @@ def main():
             return np.stack([lab == int(i) for i in ids], axis=0)
     masks = load_masks_npz(results_dir / "data" / f"{stem}.npz")
 
-    # 读取 CSV
-    df = pd.read_csv(results_dir / "data" / f"{stem}.csv", skiprows=3)
+    # 读取 CSV（自动跳过溯源头部，兼容新旧格式）
+    df = read_result_csv(results_dir / "data" / f"{stem}.csv")
 
     # 过滤比例尺区域
     if args.scale_bbox:

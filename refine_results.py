@@ -17,6 +17,7 @@ from matplotlib.widgets import RectangleSelector
 import numpy as np
 import pandas as pd
 from PIL import Image
+from provenance import read_result_csv
 
 plt.rcParams["font.sans-serif"] = ["SimHei", "Microsoft YaHei", "Arial"]
 plt.rcParams["axes.unicode_minus"] = False
@@ -53,7 +54,7 @@ def main():
                 return np.zeros((0,) + lab.shape, dtype=bool)
             return np.stack([lab == int(i) for i in ids], axis=0)
     masks = load_masks_npz(results_dir / "data" / f"{stem}.npz")
-    df = pd.read_csv(results_dir / "data" / f"{stem}.csv", skiprows=3).reset_index(drop=True)
+    df = read_result_csv(results_dir / "data" / f"{stem}.csv").reset_index(drop=True)
 
     n = len(masks)
     if n == 0:

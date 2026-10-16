@@ -129,6 +129,8 @@ def main():
     parser.add_argument("--keep-border", action="store_true",
                         help="保留接触边缘的颗粒（默认剔除，截断颗粒面积不准）")
     parser.add_argument("--cols", type=int, default=2, help="组合图列数")
+    parser.add_argument("--cal-unc", type=float, default=1.5,
+                        help="标定相对不确定度 %%（默认 1.5；0 = 不报告合成不确定度）")
     args = parser.parse_args()
 
     cfg = load_config()
@@ -155,7 +157,7 @@ def main():
         sys.exit(1)
 
     from sci_figures import split_composite
-    entries = []  # (stem, rgb)
+    entries = []  # (stem, rgb, 源图路径, panel序号或None)
     for f in files:
         rgb = np.array(Image.open(f).convert("RGB"))
         panels = split_composite(rgb)
@@ -163,9 +165,9 @@ def main():
             print(f"组合图 {f.name}: 检测到 {len(panels)} 个子图，自动切分。")
             for i, (r0, r1, c0, c1) in enumerate(panels):
                 entries.append((f"{f.stem}_p{i + 1}",
-                                rgb[r0:r1, c0:c1].copy()))
+                                rgb[r0:r1, c0:c1].copy(), f, i + 1))
         else:
-            entries.append((f.stem, rgb))
+            entries.append((f.stem, rgb, f, None))
     print(f"\n共 {len(entries)} 个分析对象（统一条件处理）：")
     print(f"  比例尺 = {scaling} um/px   最大粒径 = {max_d} um   "
           f"分水岭 = {'开' if use_ws else '关'}   最小粒径 = {args.min_d} um")
@@ -186,7 +188,7 @@ def main():
     summary_rows = []
     datas = []  # (stem, 粒径数组) 供组合图
     anns = []   # (stem, 标注图 RGB) 供组合电镜图
-    for stem, rgb in entries:
+    for stem, rgb, src_path, panel_idx in entries:
         print(f"\n------------------------------------------")
         print(f"处理: {stem}")
         try:
@@ -211,9 +213,23 @@ def main():
                     print("  [警告] 未识别到颗粒。若是暗色颗粒图请加 --invert，"
                           "或调整 --offset 阈值偏移。跳过。")
                 continue
-            # 导出单图结果（原始图/标注图/CSV/npz/直方图含拟合曲线）
-            cv.export_results(results_dir, stem, gray, labels, df, keep)
-            cv.print_stats(df, labels, scaling, keep)
+            # 导出单图结果（原始图/标注图/CSV/npz/直方图含拟合曲线），CSV 带溯源头部
+            from provenance import build_meta
+            extra = {"entry": stem}
+            if panel_idx is not None:
+                extra["panel_index"] = panel_idx
+            meta = build_meta(image_path=src_path, scaling=scaling, params={
+                "mode": "batch_folder",
+                "min_d_um": args.min_d,
+                "max_d_um": max_d,
+                "watershed": use_ws,
+                "invert": invert,
+                "drop_border": not args.keep_border,
+                "cal_rel_unc": args.cal_unc / 100.0,
+            }, extra=extra)
+            cv.export_results(results_dir, stem, gray, labels, df, keep, meta=meta)
+            cv.print_stats(df, labels, scaling, keep,
+                           cal_rel_unc=args.cal_unc / 100.0)
 
             d = df["equivalent_diameter_area"].values.astype(float)
             datas.append((stem, d))

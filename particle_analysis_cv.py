@@ -291,12 +291,14 @@ def load_masks_npz(npz_path):
     return np.stack([lab == int(i) for i in ids], axis=0)
 
 
-def export_results(out_dir, stem, gray, labels, df, keep):
+def export_results(out_dir, stem, gray, labels, df, keep, meta=None):
     """导出结果（分文件夹存放，整洁不混乱）：
       data/{stem}.csv|.npz  original/{stem}.png  overlay/{stem}.png  histogram/{stem}.png
-    全部使用 Agg 离屏渲染（无 pyplot，可在后台线程安全调用）。"""
+    CSV 头部嵌入溯源元数据（# 注释行：git commit/原图 SHA-1/标定/分割参数），
+    见 provenance.py；全部图像使用 Agg 离屏渲染（无 pyplot，可在后台线程安全调用）。"""
     from matplotlib.figure import Figure
     from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from provenance import write_csv_with_meta
 
     out_dir = Path(out_dir)
     d_data = out_dir / "data"
@@ -306,16 +308,9 @@ def export_results(out_dir, stem, gray, labels, df, keep):
     for d in (d_data, d_orig, d_over, d_hist):
         d.mkdir(parents=True, exist_ok=True)
 
-    # CSV（头部 3 行注释，与 NP-SAM 格式兼容；UTF-8-SIG 供 Excel 直接打开）
-    lines = [
-        f"filepath : {d_data / (stem + '.csv')}",
-        f"image_filepath : {stem}",
-        f"title : {stem}.png",
-    ]
+    # CSV（# 溯源头部 + UTF-8-SIG；pandas 读取用 provenance.read_result_csv）
     csv_path = d_data / f"{stem}.csv"
-    with open(csv_path, "w", encoding="utf-8-sig", newline="") as f:
-        f.write("\n".join(lines) + "\n")
-        df.to_csv(f, index=False)
+    write_csv_with_meta(df, csv_path, meta or {"image_stem": stem})
 
     # npz：只存标签图+保留的标签 id（读取时用 load_masks_npz 还原掩膜栈）
     keep_ids = (np.where(keep)[0] + 1).astype(np.int32)
@@ -434,7 +429,10 @@ def astm_grain_size(labels, scaling, keep_ids=None):
     }
 
 
-def print_stats(df, labels=None, scaling=None, keep=None):
+def print_stats(df, labels=None, scaling=None, keep=None, cal_rel_unc=0.0):
+    """打印统计结果。cal_rel_unc: 标定相对不确定度（如 0.015 = ±1.5%），>0 时
+    额外报告合成不确定度：长度量 u_c = √(u_stat² + (cal_rel·x)²)，U95 = 2·u_c (k=2)；
+    G 值 u(G) = 2.885·cal_rel（N_A ∝ 1/scaling²、l̄ ∝ scaling，推导见 README）。"""
     from sci_figures import compute_stats
     d = df["equivalent_diameter_area"]
     s = compute_stats(d.values.astype(float))
@@ -451,6 +449,15 @@ def print_stats(df, labels=None, scaling=None, keep=None):
         print(f"  D90: {s['d90']:.3f}")
         print(f"  变异系数 CV: {s['cv']:.1f}%")
         print(f"  95% 置信区间: [{s['ci95_low']:.3f}, {s['ci95_high']:.3f}] um")
+        if cal_rel_unc and cal_rel_unc > 0:
+            n = s["n"]
+            u_stat = s["std"] / np.sqrt(n) if n > 1 else 0.0
+            u_c = float(np.sqrt(u_stat ** 2 + (cal_rel_unc * s["mean"]) ** 2))
+            u_c50 = float(np.sqrt((1.2533 * u_stat) ** 2
+                                  + (cal_rel_unc * s["d50"]) ** 2))
+            print(f"  合成不确定度（含标定 ±{cal_rel_unc * 100:.1f}%，k=2 约 95%）:")
+            print(f"    平均值: {s['mean']:.3f} ± {2 * u_c:.3f} um")
+            print(f"    D50:    {s['d50']:.3f} ± {2 * u_c50:.3f} um")
         # ASTM E112 晶粒度（仅抛光截面晶粒图有意义）
         if labels is not None and scaling is not None:
             keep_ids = (np.where(keep)[0] + 1).astype(int) if keep is not None else None
@@ -462,6 +469,10 @@ def print_stats(df, labels=None, scaling=None, keep=None):
             if g.get("G_intercept") is not None:
                 print(f"  平均截距 l̄: {g['mean_intercept_um']:.3f} µm")
                 print(f"  晶粒度 G (截距法): {g['G_intercept']:.2f}")
+            if cal_rel_unc and cal_rel_unc > 0:
+                uG = 2.885 * cal_rel_unc
+                print(f"  G 值标定不确定度 u(G): ±{uG:.3f}"
+                      f"（k=2 扩展 ±{2 * uG:.3f}）")
         # Log-normal 拟合参数
         try:
             from scipy.stats import lognorm
@@ -477,7 +488,7 @@ def print_stats(df, labels=None, scaling=None, keep=None):
     print("==================================")
 
 
-def interactive(gray, scaling, out_dir, stem):
+def interactive(gray, scaling, out_dir, stem, image_path=None, cal_rel_unc=0.0):
     """交互式调参窗口"""
     h, w = gray.shape
     prep = preprocess(gray)
@@ -599,12 +610,25 @@ def interactive(gray, scaling, out_dir, stem):
         print("警告：当前参数下未找到任何颗粒，未导出结果")
         return
 
+    from provenance import build_meta
+    meta = build_meta(image_path=image_path, scaling=scaling, params={
+        "mode": "interactive",
+        "offset": int(s_off.val),
+        "min_d_um": float(s_mind.val),
+        "max_d_um": float(s_maxd.val),
+        "watershed": bool(cb_watershed.get_status()[0]),
+        "invert": bool(cb_invert.get_status()[0]),
+        "adaptive": bool(cb_adaptive.get_status()[0]),
+        "drop_border": bool(cb_border.get_status()[0]),
+        "cal_rel_unc": cal_rel_unc,
+    })
     csv_path, overlay_path, hist_path = export_results(
-        out_dir, stem, gray, state["labels"], df, keep)
+        out_dir, stem, gray, state["labels"], df, keep, meta=meta)
     print(f"CSV: {csv_path}")
     print(f"叠加图: {overlay_path}")
     print(f"直方图: {hist_path}")
-    print_stats(df, state["labels"], scaling, state["keep"])
+    print_stats(df, state["labels"], scaling, state["keep"],
+                cal_rel_unc=cal_rel_unc)
 
 
 def main():
@@ -623,6 +647,8 @@ def main():
                         help="保留接触图像边缘的颗粒（默认剔除，截断颗粒面积不准）")
     parser.add_argument("--min-d", type=float, default=0.5, help="最小粒径 um（batch 模式）")
     parser.add_argument("--max-d", type=float, default=20, help="最大粒径 um（默认 20，排除标尺等大块）")
+    parser.add_argument("--cal-unc", type=float, default=1.5,
+                        help="标定相对不确定度 %%（默认 1.5，半高插值法实测离散度；0 = 不报告合成不确定度）")
     args = parser.parse_args()
 
     image_path = Path(args.image)
@@ -649,14 +675,28 @@ def main():
         if len(df) == 0:
             print("警告：未找到任何颗粒，尝试调整阈值/反转参数")
             sys.exit(1)
+        from provenance import build_meta
+        meta = build_meta(image_path=image_path, scaling=args.scaling, params={
+            "mode": "batch",
+            "offset": args.offset,
+            "min_d_um": args.min_d,
+            "max_d_um": args.max_d,
+            "watershed": not args.no_watershed,
+            "invert": invert,
+            "adaptive": bool(args.adaptive),
+            "drop_border": not args.keep_border,
+            "cal_rel_unc": args.cal_unc / 100.0,
+        })
         csv_path, overlay_path, hist_path = export_results(
-            out_dir, stem, gray, labels, df, keep)
+            out_dir, stem, gray, labels, df, keep, meta=meta)
         print(f"CSV: {csv_path}")
         print(f"叠加图: {overlay_path}")
         print(f"直方图: {hist_path}")
-        print_stats(df, labels, args.scaling, keep)
+        print_stats(df, labels, args.scaling, keep,
+                    cal_rel_unc=args.cal_unc / 100.0)
     else:
-        interactive(gray, args.scaling, out_dir, stem)
+        interactive(gray, args.scaling, out_dir, stem, image_path=image_path,
+                    cal_rel_unc=args.cal_unc / 100.0)
 
 
 if __name__ == "__main__":
