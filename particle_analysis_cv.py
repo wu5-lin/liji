@@ -361,7 +361,80 @@ def export_results(out_dir, stem, gray, labels, df, keep):
     return csv_path, overlay_path, hist_path
 
 
-def print_stats(df):
+def _count_segments(line):
+    """一维线上非零标签段数（每段 = 一颗晶粒/颗粒穿过该测试线）。"""
+    if line.size == 0:
+        return 0
+    nz = line != 0
+    return int(np.count_nonzero(nz[:-1] & ~nz[1:])) + int(nz[-1])
+
+
+def astm_grain_size(labels, scaling, keep_ids=None):
+    """计算 ASTM E112 晶粒度 G 值与平均截距长度（SEM 直接物理尺度，等效 1× 放大）。
+
+    面积法（Planimetric）：G = 3.321928·log10(N_A) - 2.954，N_A = 晶粒数/mm²
+    截距法（Heyn/Abrams）：G = -6.643856·log10(l̄/1000) - 3.288，l̄ = 平均截距(µm)
+
+    注意：晶粒度 G 仅对「抛光截面晶粒」（连续暗晶界）有意义；
+    对分散粉末/断口颗粒图，该值只反映颗粒截面尺寸，不代表晶粒度。
+
+    labels: 标签图（0=背景，1..N=晶粒/颗粒）
+    scaling: um/px
+    keep_ids: 保留的标签 id 数组（None=全部），通常传 analyze() 过滤后的 id
+    返回 dict：n_grains / N_A / G_area / G_intercept / mean_intercept_um / n_lines
+    """
+    if labels is None or labels.max() == 0:
+        return {"n_grains": 0, "N_A": None, "G_area": None,
+                "G_intercept": None, "mean_intercept_um": None}
+
+    if keep_ids is not None:
+        ids = np.asarray(keep_ids, dtype=np.int32)
+        ids = ids[(ids >= 1) & (ids <= int(labels.max()))]
+        if ids.size == 0:
+            return {"n_grains": 0, "N_A": None, "G_area": None,
+                    "G_intercept": None, "mean_intercept_um": None}
+        lut = np.zeros(int(labels.max()) + 1, dtype=np.int32)
+        lut[ids] = np.arange(1, ids.size + 1)
+        lab = lut[labels]
+    else:
+        lab = labels.astype(np.int32)
+
+    N = int(lab.max())
+    h, w = lab.shape
+
+    # ---- 面积法 ----
+    areas_px = np.bincount(lab.ravel())
+    total_area_mm2 = float(areas_px[1:].sum()) * scaling ** 2 * 1e-6
+    N_A = N / total_area_mm2 if total_area_mm2 > 0 else None
+    G_area = 3.321928 * np.log10(N_A) - 2.954 if (N_A and N_A > 0) else None
+
+    # ---- 截距法（Heyn）----
+    # 平均截距 l̄ = 总测试线长 / 晶界交点数 P；每颗晶粒被测试线穿过贡献 2 个
+    # 晶界交点（进入 + 离开），故 P = 2 × 非零段数（段数=沿线晶粒穿越数）。
+    n_lines = 8
+    seg = 0
+    for r in np.linspace(1, h - 2, n_lines).astype(int):
+        seg += _count_segments(lab[r, :])
+    for c in np.linspace(1, w - 2, n_lines).astype(int):
+        seg += _count_segments(lab[:, c])
+    L_um = (n_lines * w + n_lines * h) * scaling
+    P = 2 * seg
+    mean_intercept_um = L_um / P if P > 0 else None
+    G_intercept = None
+    if mean_intercept_um and mean_intercept_um > 0:
+        G_intercept = -6.643856 * np.log10(mean_intercept_um / 1000.0) - 3.288
+
+    return {
+        "n_grains": N,
+        "N_A": float(N_A) if N_A else None,
+        "G_area": float(G_area) if G_area is not None else None,
+        "G_intercept": float(G_intercept) if G_intercept is not None else None,
+        "mean_intercept_um": float(mean_intercept_um) if mean_intercept_um else None,
+        "n_lines": n_lines,
+    }
+
+
+def print_stats(df, labels=None, scaling=None, keep=None):
     from sci_figures import compute_stats
     d = df["equivalent_diameter_area"]
     s = compute_stats(d.values.astype(float))
@@ -378,6 +451,17 @@ def print_stats(df):
         print(f"  D90: {s['d90']:.3f}")
         print(f"  变异系数 CV: {s['cv']:.1f}%")
         print(f"  95% 置信区间: [{s['ci95_low']:.3f}, {s['ci95_high']:.3f}] um")
+        # ASTM E112 晶粒度（仅抛光截面晶粒图有意义）
+        if labels is not None and scaling is not None:
+            keep_ids = (np.where(keep)[0] + 1).astype(int) if keep is not None else None
+            g = astm_grain_size(labels, scaling, keep_ids=keep_ids)
+            print("ASTM E112 晶粒度（仅抛光截面晶粒图有意义）:")
+            if g.get("G_area") is not None:
+                print(f"  晶粒数密度 N_A: {g['N_A']:.4g} 晶粒/mm²")
+                print(f"  晶粒度 G (面积法): {g['G_area']:.2f}")
+            if g.get("G_intercept") is not None:
+                print(f"  平均截距 l̄: {g['mean_intercept_um']:.3f} µm")
+                print(f"  晶粒度 G (截距法): {g['G_intercept']:.2f}")
         # Log-normal 拟合参数
         try:
             from scipy.stats import lognorm
@@ -520,7 +604,7 @@ def interactive(gray, scaling, out_dir, stem):
     print(f"CSV: {csv_path}")
     print(f"叠加图: {overlay_path}")
     print(f"直方图: {hist_path}")
-    print_stats(df)
+    print_stats(df, state["labels"], scaling, state["keep"])
 
 
 def main():
@@ -570,7 +654,7 @@ def main():
         print(f"CSV: {csv_path}")
         print(f"叠加图: {overlay_path}")
         print(f"直方图: {hist_path}")
-        print_stats(df)
+        print_stats(df, labels, args.scaling, keep)
     else:
         interactive(gray, args.scaling, out_dir, stem)
 

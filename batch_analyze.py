@@ -213,7 +213,7 @@ def main():
                 continue
             # 导出单图结果（原始图/标注图/CSV/npz/直方图含拟合曲线）
             cv.export_results(results_dir, stem, gray, labels, df, keep)
-            cv.print_stats(df)
+            cv.print_stats(df, labels, scaling, keep)
 
             d = df["equivalent_diameter_area"].values.astype(float)
             datas.append((stem, d))
