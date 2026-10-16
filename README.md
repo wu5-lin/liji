@@ -64,5 +64,5 @@ python select_scalebar.py <图片> --length 20
 ## 可复现基线
 
 - 论文数据必须记录：**代码版本（git commit）+ scaling + min/max-d + 是否分水岭/反转**。
-- 改算法后应先在合成真值上回归（合成真值生成器见 `.workbuddy/test-assets`，未来纳入 pytest）。
+- 改算法后先在合成真值上回归：`python -m pytest tests/ -v`（Voronoi 合成晶粒 + 固定 seed，验证晶粒数与 D50 不跑偏）。
 - 已知坑：磁壁近似不适用此场景；阈值法定标误差 ~10%，自动标定走半高插值（见网页端 `detectScaleBar`）。
