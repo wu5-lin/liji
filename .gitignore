@@ -1,0 +1,23 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# 运行产物
+NP-SAM_results/
+batch_config.json
+
+# 依赖 wheel（可重新下载，不入库）
+pip/*.whl
+
+# 测试/研究数据（真实电镜图，避免入库外泄）
+test_sem.png
+*.npy
+*.npz
+
+# IDE / 系统
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini

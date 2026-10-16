@@ -1,0 +1,577 @@
+# -*- coding: utf-8 -*-
+"""
+经典图像处理法粒径分析（Otsu/自适应阈值 + 分水岭分离粘连颗粒）
+
+交互模式（默认）：
+    打开预览窗口，通过滑块实时调节分割参数，关闭窗口后自动导出结果。
+    滑块说明：
+      - 阈值偏移:  0 = Otsu 自动阈值；负值/正值可微调灵敏度
+      - 最小/最大粒径: 按等效直径过滤（um），排除噪声和大块
+      - 分水岭:    1 开（分离粘连颗粒）/ 0 关
+      - 反转:      1 反转前景（暗颗粒亮背景时使用）
+      - 自适应:    1 使用局部自适应阈值（光照不均匀时使用，需配阈值偏移调节）
+
+用法:
+    python particle_analysis_cv.py <图片> --scaling 0.187 [--interactive]
+    python particle_analysis_cv.py <图片> --scaling 0.187 --batch --offset 0 --min-d 1 --max-d 50 --watershed
+"""
+import argparse
+import re
+import sys
+from pathlib import Path
+
+import cv2
+import matplotlib
+matplotlib.use("QtAgg")
+import matplotlib.pyplot as plt
+from matplotlib.widgets import Slider, CheckButtons
+import numpy as np
+import pandas as pd
+from PIL import Image
+from scipy import ndimage as ndi
+from skimage.feature import peak_local_max
+from skimage.measure import label, regionprops
+
+plt.rcParams["font.sans-serif"] = ["SimHei", "Microsoft YaHei", "Arial"]
+plt.rcParams["axes.unicode_minus"] = False
+
+
+def parse_scaling(value):
+    """解析比例尺，支持 '0.187'、'20μm'、'50 nm' 等格式，统一为 um/px"""
+    s = str(value).strip().lower()
+    m = re.match(r"^([+-]?\d+(?:\.\d+)?(?:e[+-]?\d+)?)\s*(um|µm|μm|nm|mm)?$", s)
+    if not m:
+        raise argparse.ArgumentTypeError(f"无效的比例尺: '{value}'")
+    val = float(m.group(1))
+    unit = m.group(2)
+    if unit == "nm":
+        val /= 1000.0
+    elif unit == "mm":
+        val *= 1000.0
+    return val
+
+
+def to_grayscale(img):
+    if img.ndim == 3:
+        return cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
+    return img
+
+
+def preprocess(gray):
+    """轻度高斯去噪（CLAHE 会改变直方图干扰 Otsu 阈值，已弃用）"""
+    return cv2.GaussianBlur(gray, (5, 5), 0)
+
+
+def binary_mask(gray, offset=0, use_adaptive=False, invert=False,
+                adaptive_block=51, adaptive_c=15, hysteresis=True):
+    """返回二值图（True=颗粒）。
+    全局阈值模式默认使用双阈值滞回（hysteresis）：
+      t_high = Otsu + offset（亮核），t_low = t_high 向背景侧延伸 30% 动程
+      低阈值连通域中只要含有一个高阈值像素即整体保留 —— 偏暗但明显的
+      亮颗粒不再被全局阈值切掉，同时噪声仍被高阈值种子抑制。"""
+    if use_adaptive:
+        # 光照不均时使用局部阈值
+        th = cv2.adaptiveThreshold(
+            gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+            cv2.THRESH_BINARY_INV, adaptive_block, adaptive_c)
+        mask = th > 0
+        if invert:
+            mask = ~mask
+        return mask
+
+    med = float(np.median(gray))
+    otsu, _ = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    t_high = int(otsu) + offset  # otsu 是阈值标量（retval），offset 正负微调
+
+    if invert:
+        mask_hi = gray < t_high
+        if not hysteresis:
+            return mask_hi
+        diff = med - t_high
+        margin = min(20.0, 0.3 * diff) if diff >= 15 else 0.0
+        if margin <= 0:
+            return mask_hi
+        t_low = min(254, t_high + margin)
+        mask_lo = gray < t_low
+    else:
+        mask_hi = gray > t_high
+        if not hysteresis:
+            return mask_hi
+        diff = t_high - med
+        margin = min(20.0, 0.3 * diff) if diff >= 15 else 0.0
+        if margin <= 0:
+            return mask_hi
+        t_low = max(1, t_high - margin)
+        mask_lo = gray > t_low
+
+    # 滞回：低阈值连通域 ∩ 含高阈值种子 → 保留
+    lab, n = ndi.label(mask_lo)
+    if n == 0:
+        return mask_hi
+    seeds = np.unique(lab[mask_hi])
+    seeds = seeds[seeds > 0]
+    if len(seeds) == 0:
+        return mask_hi
+    lut = np.zeros(n + 1, dtype=bool)
+    lut[seeds] = True
+    return lut[lab]
+
+
+def split_connected(mask, use_watershed=True, split_min_area=800,
+                    fill_holes=True):
+    """
+    对二值 mask 做连通域标记。
+    - fill_holes: 填补颗粒内部孔洞（面积统计更准）；自适应阈值噪声大时不建议开
+    - 开启分水岭时只对粘连的大区域（面积 > split_min_area px²）局部拆分：
+      距离变换平滑后用 peak_local_max 找种子（间距按等效半径自适应），
+      比单一全局比例阈值更能分开"哑铃/串珠"状团聚体，也不会吞掉小颗粒。
+    返回标签数组（0=背景，1..N=颗粒）。
+    """
+    if fill_holes:
+        # 只填小孔（≤256px²，颗粒内部噪点/小洞），保留大的封闭孔隙为背景
+        # —— 全量填洞会把致密烧结结构的封闭孔隙也填掉，导致整场粘连
+        filled = ndi.binary_fill_holes(mask)
+        holes = filled & ~mask
+        if holes.any():
+            lab_h, n_h = ndi.label(holes)
+            sizes_h = np.bincount(lab_h.ravel())
+            small = np.zeros(n_h + 1, dtype=bool)
+            small[1:][sizes_h[1:] <= 256] = True
+            mask = mask | (small[lab_h])
+    labels = label(mask)
+    if not use_watershed or labels.max() == 0:
+        return labels
+
+    areas = np.bincount(labels.ravel())
+    slices = ndi.find_objects(labels)
+    out = np.zeros_like(labels, dtype=np.int32)
+    next_label = 1
+
+    def copy_region(i, y0, y1, x0, x1):
+        nonlocal next_label
+        out[y0:y1, x0:x1][labels[y0:y1, x0:x1] == i] = next_label
+        next_label += 1
+
+    for i, sl in enumerate(slices, start=1):
+        if sl is None:
+            continue
+        area_i = int(areas[i])
+        y0, y1 = sl[0].start, sl[0].stop
+        x0, x1 = sl[1].start, sl[1].stop
+        sub = (labels[y0:y1, x0:x1] == i).astype(np.uint8)
+
+        # 小区域或太细长（距离峰值 < 4px）的区域直接保留，不做分水岭
+        dist = cv2.distanceTransform(sub, cv2.DIST_L2, 5)
+        dmax = float(dist.max())
+        if area_i <= split_min_area or dmax < 4.0:
+            copy_region(i, y0, y1, x0, x1)
+            continue
+
+        r_eq = (area_i / np.pi) ** 0.5  # 等效半径
+        # 网络状大连通区（烧结晶粒场）的 r_eq 严重失真：
+        # 用距离变换的典型半宽 r_typ 估计真实晶粒尺寸来定种子参数
+        dist_s = cv2.GaussianBlur(dist, (0, 0), 1.5)
+        interior = dist_s[dist_s > 2.0]
+        r_typ = float(np.median(interior)) if interior.size else 0.0
+        seed_r = r_typ if r_typ > 0 else r_eq
+        min_distance = int(min(max(4.0, min(0.5 * r_eq, max(4.0, seed_r))), 60))
+        coords = peak_local_max(
+            dist_s,
+            min_distance=min_distance,
+            threshold_abs=max(2.0, 0.3 * min(seed_r, r_eq)),
+            labels=sub.astype(np.int32),
+            exclude_border=False)
+        coords = np.atleast_2d(coords)
+        peaks = np.zeros_like(sub)
+        if len(coords):
+            peaks[coords[:, 0], coords[:, 1]] = 1
+        n_seed, markers = cv2.connectedComponents(peaks)
+        if n_seed <= 2:  # 只有背景+1个种子 → 无法拆分，原样保留
+            copy_region(i, y0, y1, x0, x1)
+            continue
+
+        markers = markers + 1
+        markers[sub == 0] = 0
+        rgb = cv2.cvtColor(sub * 255, cv2.COLOR_GRAY2BGR)
+        ws = cv2.watershed(rgb, markers)
+        sub_labels = label(ws > 0)
+        for sl_i in range(1, sub_labels.max() + 1):
+            out[y0:y1, x0:x1][sub_labels == sl_i] = next_label
+            next_label += 1
+    return out
+
+
+def analyze(mask, labels, scaling, min_d, max_d, drop_border=True, gray=None):
+    """
+    统计颗粒特征（一次性 regionprops，避免逐标签全图扫描）。
+    drop_border=True 时剔除接触图像边缘的颗粒（截断颗粒面积不准，
+    SCI 论文统计常规做法）。
+    gray 提供时自动抑制比例尺条（亮色实心宽矩形）。
+    返回 (df, keep_mask)。
+    """
+    n = int(labels.max())
+    keep = np.zeros(n, dtype=bool)
+    h, w = labels.shape
+    if n == 0:
+        return pd.DataFrame(), keep
+    rows = []
+    for props in regionprops(labels.astype(np.int32), intensity_image=gray):
+        i = props.label
+        area_px = props.area
+        d_px = 2.0 * (area_px / np.pi) ** 0.5
+        d_um = d_px * scaling
+        if d_um < min_d or d_um > max_d:
+            continue
+        bb = props.bbox  # min_row, min_col, max_row, max_col
+        touches_border = bb[0] == 0 or bb[1] == 0 or bb[2] >= h or bb[3] >= w
+        if drop_border and touches_border:
+            continue
+        # 比例尺条：亮色、实心（extent 高）、细长（宽高比大）
+        if gray is not None:
+            major = max(props.axis_major_length, 1e-6)
+            aspect = major / max(props.axis_minor_length, 1e-6)
+            if (props.extent > 0.90 and aspect > 3.0
+                    and props.intensity_mean > 200):
+                continue
+        bb = props.bbox  # min_row, min_col, max_row, max_col
+        touches_border = bb[0] == 0 or bb[1] == 0 or bb[2] >= h or bb[3] >= w
+        if drop_border and touches_border:
+            continue
+        keep[i - 1] = True
+        # solidity：OpenCV 凸包栅格化（比 skimage 快 ~20 倍，定义一致）
+        rh, cw = bb[2] - bb[0], bb[3] - bb[1]
+        pts = (props.coords[:, ::-1] - [bb[1], bb[0]]).astype(np.float32)
+        hull = cv2.convexHull(np.ascontiguousarray(pts.reshape(-1, 1, 2)))
+        canvas = np.zeros((rh, cw), np.uint8)
+        cv2.fillPoly(canvas, [hull.astype(np.int32)], 1)
+        convex_area = int(cv2.countNonZero(canvas))
+        solidity = area_px / convex_area if convex_area > 0 else 1.0
+        rows.append({
+            "mask_index": i - 1,
+            "area": area_px * scaling ** 2,
+            "area_px": area_px,
+            "equivalent_diameter_area": d_um,
+            "equivalent_diameter_area_px": d_px,
+            "axis_major_length": props.axis_major_length * scaling,
+            "axis_minor_length": props.axis_minor_length * scaling,
+            "eccentricity": props.eccentricity,
+            "solidity": float(solidity),
+            "perimeter": props.perimeter * scaling,
+            "perimeter_px": props.perimeter,
+            "extent": props.extent,
+            "touches_border": touches_border,
+            "centroid-0": props.centroid[0],
+            "centroid-1": props.centroid[1],
+            "bbox-0": bb[0],
+            "bbox-1": bb[1],
+            "bbox-2": bb[2],
+            "bbox-3": bb[3],
+            "scaling [unit/px]": scaling,
+            "unit": "um",
+            "passed_filter": True,
+        })
+    return pd.DataFrame(rows), keep
+
+
+def load_masks_npz(npz_path):
+    """读取结果掩膜，返回 (N, H, W) 布尔栈（NP-SAM 惯例，refine/visualize 按此迭代）。
+    兼容两种存储：新版 'labels'+'keep_ids'（体积小约50倍）与旧版密集 'array'。"""
+    data = np.load(str(npz_path))
+    files = getattr(data, "files", [])
+    if "array" in files:
+        arr = data["array"]
+        # 旧格式若为 (H, W, N)（N 远小于 H/W），转为 (N, H, W)
+        if arr.ndim == 3 and arr.shape[-1] < max(arr.shape[0], arr.shape[1]):
+            arr = np.moveaxis(arr, -1, 0)
+        return arr
+    lab = data["labels"]
+    ids = data["keep_ids"]
+    if len(ids) == 0:
+        return np.zeros((0,) + lab.shape, dtype=bool)
+    return np.stack([lab == int(i) for i in ids], axis=0)
+
+
+def export_results(out_dir, stem, gray, labels, df, keep):
+    """导出结果（分文件夹存放，整洁不混乱）：
+      data/{stem}.csv|.npz  original/{stem}.png  overlay/{stem}.png  histogram/{stem}.png
+    全部使用 Agg 离屏渲染（无 pyplot，可在后台线程安全调用）。"""
+    from matplotlib.figure import Figure
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+
+    out_dir = Path(out_dir)
+    d_data = out_dir / "data"
+    d_orig = out_dir / "original"
+    d_over = out_dir / "overlay"
+    d_hist = out_dir / "histogram"
+    for d in (d_data, d_orig, d_over, d_hist):
+        d.mkdir(parents=True, exist_ok=True)
+
+    # CSV（头部 3 行注释，与 NP-SAM 格式兼容；UTF-8-SIG 供 Excel 直接打开）
+    lines = [
+        f"filepath : {d_data / (stem + '.csv')}",
+        f"image_filepath : {stem}",
+        f"title : {stem}.png",
+    ]
+    csv_path = d_data / f"{stem}.csv"
+    with open(csv_path, "w", encoding="utf-8-sig", newline="") as f:
+        f.write("\n".join(lines) + "\n")
+        df.to_csv(f, index=False)
+
+    # npz：只存标签图+保留的标签 id（读取时用 load_masks_npz 还原掩膜栈）
+    keep_ids = (np.where(keep)[0] + 1).astype(np.int32)
+    np.savez(d_data / f"{stem}.npz", labels=labels.astype(np.int32),
+             keep_ids=keep_ids)
+
+    # 原始图（灰度）+ 轮廓标注图（SCI 风格，不遮挡组织）
+    # 注意：cv2.imwrite 不支持中文路径，须用 imencode+tofile
+    import cv2 as _cv2
+
+    def _imwrite(path, img_bgr_or_gray):
+        ok, buf = _cv2.imencode(path.suffix, img_bgr_or_gray)
+        if ok:
+            buf.tofile(str(path))
+        return ok
+
+    _imwrite(d_orig / f"{stem}.png", gray)
+    overlay_path = d_over / f"{stem}.png"
+    try:
+        from sci_figures import annotate_overlay
+        ann = annotate_overlay(gray, labels, keep_ids)
+        _imwrite(overlay_path, _cv2.cvtColor(ann, _cv2.COLOR_RGB2BGR))
+    except Exception as e:
+        print(f"[警告] 标注图生成失败: {e}")
+
+    # 直方图（SCI 出版风格：英文、统计框、log-normal 拟合；Agg 离屏渲染）
+    from sci_figures import setup_pub_style, pub_histogram
+    setup_pub_style()
+    fig = Figure(figsize=(4.2, 3.4))
+    FigureCanvasAgg(fig)
+    ax = fig.add_subplot(111)
+    if len(df) > 0:
+        d = df["equivalent_diameter_area"].values.astype(float)
+        pub_histogram(ax, d, name=stem)
+    else:
+        ax.set_xlabel("Equivalent diameter ($\\mu$m)", fontsize=10.5)
+        ax.set_ylabel("Number of particles", fontsize=10.5)
+        ax.set_title(stem, fontsize=10)
+    fig.tight_layout()
+    hist_path = d_hist / f"{stem}.png"
+    fig.savefig(hist_path, dpi=600, bbox_inches="tight", facecolor="white")
+
+    return csv_path, overlay_path, hist_path
+
+
+def print_stats(df):
+    d = df["equivalent_diameter_area"]
+    print("\n========== 粒径分析结果 ==========")
+    print(f"颗粒总数: {len(d)}")
+    if len(d) > 0:
+        print(f"等效直径 (D_eq, um):")
+        print(f"  平均值: {d.mean():.3f}")
+        print(f"  标准差: {d.std():.3f}")
+        print(f"  中位数: {d.median():.3f}")
+        print(f"  最小值: {d.min():.3f}")
+        print(f"  最大值: {d.max():.3f}")
+        print(f"  D10: {d.quantile(0.10):.3f}")
+        print(f"  D50: {d.quantile(0.50):.3f}")
+        print(f"  D90: {d.quantile(0.90):.3f}")
+        print(f"  变异系数 CV: {d.std() / d.mean() * 100:.1f}%")
+        # Log-normal 拟合参数
+        try:
+            from scipy.stats import lognorm
+            sigma, loc, scale = lognorm.fit(d, floc=0)
+            d50_ln = np.exp(loc)
+            print(f"Log-normal fit: D50={d50_ln:.2f} um, sigma={sigma:.3f}")
+        except Exception:
+            pass
+        if "solidity" in df.columns:
+            print(f"圆形度 solidity: {df['solidity'].mean():.3f}")
+        if "eccentricity" in df.columns:
+            print(f"偏心率 eccentricity: {df['eccentricity'].mean():.3f}")
+    print("==================================")
+
+
+def interactive(gray, scaling, out_dir, stem):
+    """交互式调参窗口"""
+    h, w = gray.shape
+    prep = preprocess(gray)
+
+    fig = plt.figure(figsize=(12, 8))
+    ax_img = fig.add_axes([0.05, 0.30, 0.90, 0.62])
+    ax_img.imshow(gray, cmap="gray")
+    ax_img.set_title("分割预览（关闭窗口后导出结果）", fontsize=13)
+    ax_img.axis("off")
+
+    ax_overlay = fig.add_axes([0.05, 0.05, 0.90, 0.20])
+    ax_overlay.axis("off")
+
+    # 滑块（最小/最大粒径只影响过滤，不触发重新分割）
+    ax_off = fig.add_axes([0.05, 0.05, 0.30, 0.03])
+    s_off = Slider(ax_off, "阈值偏移", -60, 60, valinit=0, valstep=1)
+    ax_mind = fig.add_axes([0.40, 0.05, 0.25, 0.03])
+    s_mind = Slider(ax_mind, "最小粒径(um)", 0, 20, valinit=0, valstep=0.1)
+    ax_maxd = fig.add_axes([0.70, 0.05, 0.25, 0.03])
+    s_maxd = Slider(ax_maxd, "最大粒径(um)", 1, 200, valinit=20, valstep=1)
+
+    ax_watershed = fig.add_axes([0.05, 0.02, 0.16, 0.02])
+    cb_watershed = CheckButtons(ax_watershed, ["分水岭"], [True])
+    ax_invert = fig.add_axes([0.24, 0.02, 0.16, 0.02])
+    # 自动判断反转：Otsu 前景占比过高说明颗粒为暗色（背景亮）
+    otsu_t, _ = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    auto_invert = bool((gray > otsu_t).mean() > 0.55)
+    if auto_invert:
+        print("检测到前景占比过高，已自动勾选“反转前景”（暗色颗粒）")
+    cb_invert = CheckButtons(ax_invert, ["反转前景"], [auto_invert])
+    ax_adaptive = fig.add_axes([0.43, 0.02, 0.16, 0.02])
+    cb_adaptive = CheckButtons(ax_adaptive, ["自适应阈值"], [False])
+    ax_border = fig.add_axes([0.62, 0.02, 0.20, 0.02])
+    cb_border = CheckButtons(ax_border, ["去除边缘颗粒"], [True])
+
+    state = {"labels": np.zeros((h, w), dtype=np.int32), "mask": None}
+
+    def segment():
+        adaptive = cb_adaptive.get_status()[0]
+        mask = binary_mask(
+            prep, offset=int(s_off.val),
+            use_adaptive=adaptive,
+            invert=cb_invert.get_status()[0])
+        labels = split_connected(
+            mask, use_watershed=cb_watershed.get_status()[0],
+            fill_holes=not adaptive)
+        state["labels"], state["mask"] = labels, mask
+
+    def refresh():
+        labels = state.get("labels")
+        if labels is None:
+            return
+        df, keep = analyze(gray, labels, scaling, s_mind.val,
+                           s_maxd.val,
+                           drop_border=cb_border.get_status()[0],
+                           gray=gray)
+        state["df"], state["keep"] = df, keep
+        n = int(keep.sum())
+
+        # 叠加预览（查表法一次成型）
+        idxs = np.where(keep)[0] + 1
+        rng = np.random.RandomState(42)
+        lut = np.zeros((int(labels.max()) + 1, 3), dtype=np.float32)
+        lut[idxs] = rng.rand(n, 3)
+        overlay = lut[labels]
+        ax_img.clear()
+        ax_img.imshow(gray, cmap="gray", alpha=0.7)
+        ax_img.imshow(overlay, alpha=0.6)
+        ax_img.set_title(f"分割预览：{n} 个颗粒（关闭窗口导出结果）", fontsize=13)
+        ax_img.axis("off")
+        if len(df) > 0:
+            d = df["equivalent_diameter_area"]
+            ax_overlay.clear()
+            ax_overlay.axis("off")
+            ax_overlay.text(0.01, 0.5,
+                            f"保留 {n} 个 | 平均 {d.mean():.2f} | 中位 {d.median():.2f} | "
+                            f"D50 {d.quantile(0.5):.2f} um",
+                            transform=ax_overlay.transAxes, fontsize=11)
+        fig.canvas.draw_idle()
+
+    def redraw(_=None):
+        segment()
+        refresh()
+
+    # 防抖：拖动滑块时只在停顿 250ms 后重新分割，界面不卡顿
+    timer = fig.canvas.new_timer(interval=250)
+    timer.single_shot = True
+
+    def _timer_fire():
+        redraw()
+
+    def schedule_redraw(_=None):
+        if timer.running:
+            timer.stop()
+        timer.start()
+
+    timer.add_callback(_timer_fire)
+
+    s_off.on_changed(schedule_redraw)
+    s_mind.on_changed(refresh)   # 只需重新过滤，无需重新分割
+    s_maxd.on_changed(refresh)
+    cb_watershed.on_clicked(redraw)
+    cb_invert.on_clicked(redraw)
+    cb_adaptive.on_clicked(redraw)
+    cb_border.on_clicked(refresh)
+
+    redraw()
+    plt.show()
+    timer.stop()
+
+    if "df" not in state or "keep" not in state:
+        print("未完成分割（窗口已关闭），未导出结果")
+        return
+
+    # 关窗后按最终控件状态再算一次，保证导出与所见一致
+    redraw()
+    df, keep = state["df"], state["keep"]
+    if len(df) == 0:
+        print("警告：当前参数下未找到任何颗粒，未导出结果")
+        return
+
+    csv_path, overlay_path, hist_path = export_results(
+        out_dir, stem, gray, state["labels"], df, keep)
+    print(f"CSV: {csv_path}")
+    print(f"叠加图: {overlay_path}")
+    print(f"直方图: {hist_path}")
+    print_stats(df)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="经典图像处理法粒径分析")
+    parser.add_argument("image", help="SEM 图像路径")
+    parser.add_argument("--scaling", type=parse_scaling, default=0.187,
+                        help="比例尺 um/px（支持 20μm、50 nm 等格式），默认 0.187")
+    parser.add_argument("--output", default=None, help="输出目录（默认图片同目录 NP-SAM_results）")
+    parser.add_argument("--batch", action="store_true", help="命令行模式（不弹窗）")
+    parser.add_argument("--offset", type=int, default=0, help="阈值偏移（batch 模式）")
+    parser.add_argument("--adaptive", action="store_true", help="自适应阈值（batch 模式）")
+    parser.add_argument("--invert", action="store_true", help="强制反转前景（batch 模式）")
+    parser.add_argument("--no-invert", action="store_true", help="强制不反转前景（关闭自动检测）")
+    parser.add_argument("--no-watershed", action="store_true", help="关闭分水岭（batch 模式）")
+    parser.add_argument("--keep-border", action="store_true",
+                        help="保留接触图像边缘的颗粒（默认剔除，截断颗粒面积不准）")
+    parser.add_argument("--min-d", type=float, default=0.5, help="最小粒径 um（batch 模式）")
+    parser.add_argument("--max-d", type=float, default=20, help="最大粒径 um（默认 20，排除标尺等大块）")
+    args = parser.parse_args()
+
+    image_path = Path(args.image)
+    if not image_path.exists():
+        print(f"错误: 图片不存在 {image_path}")
+        sys.exit(1)
+
+    out_dir = Path(args.output) if args.output else image_path.parent / "NP-SAM_results"
+    stem = image_path.stem
+
+    img = np.array(Image.open(image_path).convert("RGB"))
+    gray = to_grayscale(img)
+    prep = preprocess(gray)
+
+    if args.batch:
+        # 电镜晶粒一般为亮色：默认亮色前景；暗颗粒图用 --invert 反转
+        invert = args.invert
+        mask = binary_mask(prep, offset=args.offset, use_adaptive=args.adaptive,
+                           invert=invert)
+        labels = split_connected(mask, use_watershed=not args.no_watershed,
+                                 fill_holes=not args.adaptive)
+        df, keep = analyze(gray, labels, args.scaling, args.min_d, args.max_d,
+                           drop_border=not args.keep_border, gray=gray)
+        if len(df) == 0:
+            print("警告：未找到任何颗粒，尝试调整阈值/反转参数")
+            sys.exit(1)
+        csv_path, overlay_path, hist_path = export_results(
+            out_dir, stem, gray, labels, df, keep)
+        print(f"CSV: {csv_path}")
+        print(f"叠加图: {overlay_path}")
+        print(f"直方图: {hist_path}")
+        print_stats(df)
+    else:
+        interactive(gray, args.scaling, out_dir, stem)
+
+
+if __name__ == "__main__":
+    main()
