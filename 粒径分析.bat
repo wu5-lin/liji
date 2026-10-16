@@ -1,10 +1,11 @@
 @echo off
 chcp 65001 >nul
-title SEM Particle Analysis (NP-SAM)
+title SEM Particle Analysis
 set "PYEXE=%~dp0.venv\Scripts\python.exe"
 if not exist "%PYEXE%" (
     echo [ERROR] Virtual environment not found: .venv\Scripts\python.exe
-    echo Please run install_env.bat first.
+    echo Please run: python -m venv .venv
+    echo             .venv\Scripts\pip install -r requirements.txt
     pause
     exit /b 1
 )

@@ -1,5 +1,5 @@
 ﻿# -*- coding: utf-8 -*-
-# SEM 粒径分析工具主逻辑（由 粒径分析.bat 调用）
+# SEM 粒径分析工具主逻辑（阈值法，由 粒径分析.bat 调用）
 param([string]$ImageArg = "")
 
 $ErrorActionPreference = "Stop"
@@ -31,14 +31,15 @@ function Prompt-Input([string]$prompt) {
 
 if (-not (Test-Path $pyexe)) {
     Write-Host "错误：未找到虚拟环境 Python (.venv\Scripts\python.exe)" -ForegroundColor Red
-    Write-Host "请先运行 install_env.bat 完成环境安装。"
+    Write-Host "请先创建虚拟环境并安装依赖："
+    Write-Host "  python -m venv .venv"
+    Write-Host "  .venv\Scripts\pip install -r requirements.txt"
     Read-Host "按回车键退出"
     exit 1
 }
 
 Write-Host "=========================================="
-Write-Host "   SEM 图像 AI 粒径分析工具"
-Write-Host "   （基于 NP-SAM 零样本分割）"
+Write-Host "   SEM 图像粒径分析工具（阈值法）"
 Write-Host "=========================================="
 Write-Host ""
 
@@ -74,7 +75,7 @@ if ($mode -eq "2") {
     }
     if (-not ($scaleLen -match '^\d|^\.\d')) { $scaleLen = "1" }
 
-    $outFile = Join-Path $env:TEMP "npsam_scaling_$PID.txt"
+    $outFile = Join-Path $env:TEMP "scalebar_$PID.txt"
     Write-Host "正在打开图片窗口：在图上按住鼠标左键，从标尺条一端拖到另一端（或框住标尺条）..."
     & $pyexe (Join-Path $scriptDir "select_scalebar.py") $image "--length" $scaleLen "--out" $outFile
     if (Test-Path $outFile) {
@@ -109,87 +110,24 @@ if ($mode -eq "2") {
     }
 }
 
-# 分析方法选择
-Write-Host "请选择分析方法："
-Write-Host "  [1] AI 快速   （FastSAM，约1分钟，适合颗粒为亮色、背景干净）"
-Write-Host "  [2] AI 高精度 （SAM base + 四象限分割，约40分钟，检出更多小颗粒）"
-Write-Host "  [3] 阈值法     （经典图像处理，秒级完成，交互滑块实时调参，"
-Write-Host "                  适合暗色颗粒、光照不均；可反转、过滤标签标尺，推荐先试这个）"
-$choiceRaw = Prompt-Input "请输入 1、2 或 3（直接回车默认 3）"
-$choice = if ($null -eq $choiceRaw) { "" } else { $choiceRaw.Trim() }
-if ($choice -eq "1") {
-    $model = "fast"
-    $extra = ""
-} elseif ($choice -eq "2") {
-    $model = "base"
-    $extra = "--pps 128 --crop"
-} else {
-    $model = ""
-    $extra = ""
-}
 Write-Host ""
 
-if ($model -eq "") {
-    # ===== 阈值法：交互调参窗口，关闭后导出 =====
-    Write-Host "正在打开阈值调参窗口："
-    Write-Host "  滑块：阈值偏移 / 最小粒径 / 最大粒径（排除标签标尺）"
-    Write-Host "  勾选：分水岭（分离粘连）/ 反转前景（暗色颗粒用）/ 自适应阈值（光照不均用）"
-    Write-Host "  调节到分割满意后直接关闭窗口，结果将自动保存。"
-    Write-Host ""
-    & $pyexe (Join-Path $scriptDir "particle_analysis_cv.py") $image --scaling $scaling
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host ""
-        Write-Host "分析失败，请检查图片格式和参数。" -ForegroundColor Red
-        exit 1
-    }
-    Write-Host ""
-    Write-Host "=========================================="
-    Write-Host "    分析完成！"
-    Write-Host "    结果保存在图片所在文件夹的 NP-SAM_results 目录"
-    Write-Host "    （含 CSV 数据表、分割叠加图、粒径分布图）"
-    Write-Host "=========================================="
-    exit 0
-}
-
-# 粒径过滤（排除误识别的标签/标尺/文字等大块，以及小噪声）
-$minAreaRaw = Prompt-Input "最小粒径 um（回车跳过）："
-$minArea = if ($null -eq $minAreaRaw) { "" } else { $minAreaRaw.Trim() }
-$maxAreaRaw = Prompt-Input "最大粒径 um（回车跳过，可用于排除标签/标尺等大块）："
-$maxArea = if ($null -eq $maxAreaRaw) { "" } else { $maxAreaRaw.Trim() }
-
-# 运行分析
-Write-Host "正在分析，请耐心等待（CPU 计算，勿关闭窗口）..."
-$params = @((Join-Path $scriptDir "particle_analysis.py"), $image, "--scaling", $scaling, "--unit", "um", "--model", $model)
-if ($extra -ne "") { $params += $extra.Split(" ") }
-if ($minArea -match '^\d') { $params += @("--min-area", $minArea) }
-if ($maxArea -match '^\d') { $params += @("--max-area", $maxArea) }
-& $pyexe @params
+# ===== 阈值法：交互调参窗口，关闭后导出 =====
+Write-Host "正在打开阈值调参窗口："
+Write-Host "  滑块：阈值偏移 / 最小粒径 / 最大粒径（排除标签标尺）"
+Write-Host "  勾选：分水岭（分离粘连）/ 反转前景（暗色颗粒用）/ 自适应阈值（光照不均用）"
+Write-Host "  调节到分割满意后直接关闭窗口，结果将自动保存。"
+Write-Host ""
+& $pyexe (Join-Path $scriptDir "particle_analysis_cv.py") $image --scaling $scaling
 if ($LASTEXITCODE -ne 0) {
     Write-Host ""
     Write-Host "分析失败，请检查图片格式和参数。" -ForegroundColor Red
     exit 1
 }
-
-# 交互式精修（剔除误识别颗粒）
-Write-Host ""
-$refRaw = Prompt-Input "是否精修结果（点选/框选剔除误识别的标签、标尺、文字等）？输入 y 进入，直接回车跳过"
-$refine = if ($null -eq $refRaw) { "" } else { $refRaw.Trim() }
-if ($refine.ToLower() -eq "y") {
-    Write-Host "正在打开精修窗口：左键点击颗粒剔除，拖拽框选批量剔除，右键撤销，关闭窗口完成..."
-    & $pyexe (Join-Path $scriptDir "refine_results.py") $image
-}
-
-# 可视化
-Write-Host ""
-$vizRaw = Prompt-Input "是否生成可视化报告（分割叠加图 + 粒径分布直方图）？输入 y 生成，直接回车跳过"
-$viz = if ($null -eq $vizRaw) { "" } else { $vizRaw.Trim() }
-if ($viz.ToLower() -eq "y") {
-    & $pyexe (Join-Path $scriptDir "visualize_results.py") $image
-}
-
 Write-Host ""
 Write-Host "=========================================="
 Write-Host "    分析完成！"
 Write-Host "    结果保存在图片所在文件夹的 NP-SAM_results 目录"
 Write-Host "    （含 CSV 数据表、分割叠加图、粒径分布图）"
 Write-Host "=========================================="
+exit 0

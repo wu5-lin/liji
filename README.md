@@ -9,9 +9,8 @@
 | 经典阈值法 | `particle_analysis_cv.py` | ✅ **正式引擎** | Otsu 双阈值滞回 + 分水岭，秒级，合成真值验证 72/72、2249/2250 |
 | 批处理（CLI） | `batch_analyze.py` | ✅ 正式 | 统一条件处理整个文件夹，组合图自动切分子图 |
 | 批处理（GUI） | `batch_analyze_gui.py` | ✅ 正式 | 实时调参 + 点击剔除误检 |
-| NP-SAM（AI） | `particle_analysis.py` | ⚠️ 冻结 | 需 torch + 366MB 权重 + 单图约 40 min，维护成本高，已不作为正式引擎 |
 
-> 约定：**正式数据一律用阈值法**（`particle_analysis_cv` / `batch_analyze`）。NP-SAM 保留仅为备查，勿用于论文数据。
+> 约定：**正式数据一律用阈值法**（`particle_analysis_cv` / `batch_analyze`）。
 
 ## 文件清单与职责
 
@@ -24,8 +23,7 @@
 | `select_scalebar.py` | 交互式标定（拖选标尺条 → um/px） |
 | `refine_results.py` | 交互式精修（点选/框选剔除误检颗粒） |
 | `make_summary.py` / `visualize_results.py` | 结果汇总表 / 可视化报告 |
-| `particle_analysis.py` | NP-SAM 引擎（冻结） |
-| `install.ps1` / `install_env.bat` | 一键装环境 |
+| `requirements.txt` | Python 依赖清单（numpy/pandas/scipy/scikit-image/opencv-python/matplotlib/Pillow） |
 | `run.ps1` / `粒径分析.bat` / `批量分析.bat` | 启动入口 |
 
 ## 核心公式与默认参数
@@ -36,6 +34,13 @@
 - **分水岭**：仅对面积 > 800 px² 的大区域局部拆分（`split_connected`），默认开；保留 <1 μm 细颗粒时用 `--no-watershed`。
 - **过滤默认值**：最小粒径 `--min-d 0.5` um；最大粒径 `--max-d 20` um（用于排除标尺/标签大块）；默认剔除接触图像边缘的截断颗粒（`--keep-border` 可保留）。
 - **统计量**：D10/D50/D90、平均、σ(n-1)、CV%、95% 置信区间（t 分布）。
+
+## 环境安装
+
+```bash
+python -m venv .venv
+.venv\Scripts\pip install -r requirements.txt   # Windows
+```
 
 ## 用法
 

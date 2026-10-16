@@ -8,9 +8,6 @@ __pycache__/
 NP-SAM_results/
 batch_config.json
 
-# 依赖 wheel（可重新下载，不入库）
-pip/*.whl
-
 # 测试/研究数据（真实电镜图，避免入库外泄）
 test_sem.png
 *.npy
