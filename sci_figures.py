@@ -279,20 +279,57 @@ def make_combined_annotated(items, out_path, cols=2):
     return Path(out_path)
 
 
+def compute_stats(d):
+    """粒径数组(um) -> 统计量 dict: n/mean/σ(n-1)/D10/D50/D90/CV/95%CI(t 分布)。
+    供 print_stats 与 make_summary_table 共用，保证汇总表与打印口径一致。"""
+    from scipy import stats as _st
+    d = np.asarray(d, dtype=float)
+    d = d[np.isfinite(d)]
+    n = len(d)
+    if n == 0:
+        return {"n": 0}
+    mean = float(d.mean())
+    std = float(d.std(ddof=1)) if n > 1 else 0.0
+    cv = std / mean * 100.0 if mean > 0 else 0.0
+    if n > 1:
+        tval = float(_st.t.ppf(0.975, n - 1))  # 双尾 95%，df = n-1
+        ci_half = tval * std / np.sqrt(n)
+    else:
+        ci_half = 0.0
+    return {
+        "n": n,
+        "mean": mean,
+        "std": std,
+        "cv": cv,
+        "d10": float(np.quantile(d, 0.10)),
+        "d50": float(np.quantile(d, 0.50)),
+        "d90": float(np.quantile(d, 0.90)),
+        "dmax": float(d.max()),
+        "ci95_half": ci_half,
+        "ci95_low": mean - ci_half,
+        "ci95_high": mean + ci_half,
+    }
+
+
 def make_summary_table(datas, out_path):
     """datas: [(名称, 粒径数组), ...] -> summary_stats.csv (UTF-8-SIG, Excel 友好)"""
     rows = []
     for name, d in datas:
-        d = np.asarray(d, dtype=float)
+        s = compute_stats(d)
+        if s.get("n", 0) == 0:
+            continue
         rows.append({
             "图片": name,
-            "颗粒数": len(d),
-            "D10 (um)": round(float(np.quantile(d, 0.10)), 3),
-            "D50 (um)": round(float(np.quantile(d, 0.50)), 3),
-            "D90 (um)": round(float(np.quantile(d, 0.90)), 3),
-            "平均 (um)": round(float(d.mean()), 3),
-            "CV (%)": round(float(d.std() / d.mean() * 100), 1),
-            "最大 (um)": round(float(d.max()), 3),
+            "颗粒数": s["n"],
+            "D10 (um)": round(s["d10"], 3),
+            "D50 (um)": round(s["d50"], 3),
+            "D90 (um)": round(s["d90"], 3),
+            "平均 (um)": round(s["mean"], 3),
+            "σ (um)": round(s["std"], 3),
+            "CV (%)": round(s["cv"], 1),
+            "95%CI 下限 (um)": round(s["ci95_low"], 3),
+            "95%CI 上限 (um)": round(s["ci95_high"], 3),
+            "最大 (um)": round(s["dmax"], 3),
         })
     import pandas as pd
     df = pd.DataFrame(rows)

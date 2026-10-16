@@ -362,20 +362,22 @@ def export_results(out_dir, stem, gray, labels, df, keep):
 
 
 def print_stats(df):
+    from sci_figures import compute_stats
     d = df["equivalent_diameter_area"]
+    s = compute_stats(d.values.astype(float))
     print("\n========== 粒径分析结果 ==========")
-    print(f"颗粒总数: {len(d)}")
-    if len(d) > 0:
+    print(f"颗粒总数: {s.get('n', 0)}")
+    if s.get("n", 0) > 0:
         print(f"等效直径 (D_eq, um):")
-        print(f"  平均值: {d.mean():.3f}")
-        print(f"  标准差: {d.std():.3f}")
-        print(f"  中位数: {d.median():.3f}")
+        print(f"  平均值: {s['mean']:.3f} ± {s['std']:.3f}  (σ, n-1)")
+        print(f"  中位数: {s['d50']:.3f}")
         print(f"  最小值: {d.min():.3f}")
-        print(f"  最大值: {d.max():.3f}")
-        print(f"  D10: {d.quantile(0.10):.3f}")
-        print(f"  D50: {d.quantile(0.50):.3f}")
-        print(f"  D90: {d.quantile(0.90):.3f}")
-        print(f"  变异系数 CV: {d.std() / d.mean() * 100:.1f}%")
+        print(f"  最大值: {s['dmax']:.3f}")
+        print(f"  D10: {s['d10']:.3f}")
+        print(f"  D50: {s['d50']:.3f}")
+        print(f"  D90: {s['d90']:.3f}")
+        print(f"  变异系数 CV: {s['cv']:.1f}%")
+        print(f"  95% 置信区间: [{s['ci95_low']:.3f}, {s['ci95_high']:.3f}] um")
         # Log-normal 拟合参数
         try:
             from scipy.stats import lognorm
