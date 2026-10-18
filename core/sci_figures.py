@@ -246,6 +246,8 @@ def make_combined_histograms(datas, out_path, cols=2, xlim=None):
     """
     datas: [(名称, 粒径数组 um), ...] → 组合直方图（(a)(b)(c) 标号）
 
+    投稿口径：不绘制文件名/中文标题（温度等条件标注由作者后期
+    在 (a)(b)(c) 编号旁自行添加）；名称仅保留给汇总表使用。
     输出：主 PNG（600dpi，宽度精确 89/183mm）+ 同名矢量 PDF（字体嵌入）。
     """
     setup_pub_style()
@@ -259,7 +261,7 @@ def make_combined_histograms(datas, out_path, cols=2, xlim=None):
     letters = PANEL_LETTERS
     for i, (name, d) in enumerate(datas):
         ax = fig.add_subplot(rows, cols, i + 1)
-        pub_histogram(ax, d, name=name, panel=f"({letters[i]})",
+        pub_histogram(ax, d, panel=f"({letters[i]})",
                       show_xlabel=(i // cols == rows - 1),
                       show_ylabel=(i % cols == 0), xlim=xlim)
     fig.tight_layout(pad=0.5, w_pad=1.2, h_pad=1.2)
@@ -308,6 +310,7 @@ def make_combined_annotated(items, out_path, cols=2):
     """
     items: [(名称, 标注图RGB uint8), ...] -> 组合标注电镜图, (a)(b)(c) 标号
 
+    投稿口径：不绘制文件名/中文标题（温度等条件标注由作者后期添加）。
     输出：主 PNG（600dpi，宽度精确 89/183mm）+ 同名 PDF + 600dpi TIFF
     （SEM 位图类组合，期刊常要求 TIFF 单独提交）。
     """
@@ -323,7 +326,6 @@ def make_combined_annotated(items, out_path, cols=2):
     for i, (name, img) in enumerate(items):
         ax = fig.add_subplot(rows, cols, i + 1)
         ax.imshow(img, cmap="gray", interpolation="nearest")
-        _cjk_safe_title(ax, name, fontsize=8, pad=2.5)
         ax.text(0.03, 0.97, f"({letters[i]})", transform=ax.transAxes,
                 ha="left", va="top", fontsize=8, fontweight="bold",
                 color="white",

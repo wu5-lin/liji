@@ -365,11 +365,10 @@ def export_results(out_dir, stem, gray, labels, df, keep, meta=None):
     ax = fig.add_subplot(111)
     if len(df) > 0:
         d = df["equivalent_diameter_area"].values.astype(float)
-        pub_histogram(ax, d, name=stem)
+        pub_histogram(ax, d)  # 投稿口径：不画文件名标题
     else:
         ax.set_xlabel("Equivalent diameter ($\\mu$m)")
         ax.set_ylabel("Number of particles")
-        ax.set_title(stem)
     fig.tight_layout(pad=0.5)
     hist_path = d_hist / f"{stem}.png"
     _save_pub(fig, hist_path, also_pdf=True)
