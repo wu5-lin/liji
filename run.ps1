@@ -77,7 +77,7 @@ if ($mode -eq "2") {
 
     $outFile = Join-Path $env:TEMP "scalebar_$PID.txt"
     Write-Host "正在打开图片窗口：在图上按住鼠标左键，从标尺条一端拖到另一端（或框住标尺条）..."
-    & $pyexe (Join-Path $scriptDir "select_scalebar.py") $image "--length" $scaleLen "--out" $outFile
+    & $pyexe (Join-Path $scriptDir "core\select_scalebar.py") $image "--length" $scaleLen "--out" $outFile
     if (Test-Path $outFile) {
         $scaling = (Get-Content $outFile -Raw).Trim()
         Remove-Item $outFile -ErrorAction SilentlyContinue
@@ -118,7 +118,7 @@ Write-Host "  滑块：阈值偏移 / 最小粒径 / 最大粒径（排除标签
 Write-Host "  勾选：分水岭（分离粘连）/ 反转前景（暗色颗粒用）/ 自适应阈值（光照不均用）"
 Write-Host "  调节到分割满意后直接关闭窗口，结果将自动保存。"
 Write-Host ""
-& $pyexe (Join-Path $scriptDir "particle_analysis_cv.py") $image --scaling $scaling
+& $pyexe (Join-Path $scriptDir "core\particle_analysis_cv.py") $image --scaling $scaling
 if ($LASTEXITCODE -ne 0) {
     Write-Host ""
     Write-Host "分析失败，请检查图片格式和参数。" -ForegroundColor Red

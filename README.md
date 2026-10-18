@@ -4,12 +4,12 @@
 
 ## 分析引擎（当前约定）
 
-| 引擎 | 文件 | 状态 | 说明 |
+| 引擎 | 文件（`core/`） | 状态 | 说明 |
 |---|---|---|---|
-| 经典阈值法 | `particle_analysis_cv.py` | ✅ **正式引擎** | Otsu 双阈值滞回 + 分水岭，秒级，合成真值验证 72/72、2249/2250 |
-| 批处理（CLI） | `batch_analyze.py` | ✅ 正式 | 统一条件处理整个文件夹，组合图自动切分子图 |
-| 批处理（GUI） | `batch_analyze_gui.py` | ✅ 正式 | 实时调参 + 点击剔除误检 |
-| 论文插图模式 | `figure_panels.py` | ✅ 正式 | SEM 组合拼图（2×2 等）逐 panel 自动标定+分割+汇总 |
+| 经典阈值法 | `core/particle_analysis_cv.py` | ✅ **正式引擎** | Otsu 双阈值滞回 + 分水岭，秒级，合成真值验证 72/72、2249/2250 |
+| 批处理（CLI） | `core/batch_analyze.py` | ✅ 正式 | 统一条件处理整个文件夹，组合图自动切分子图 |
+| 批处理（GUI） | `core/batch_analyze_gui.py` | ✅ 正式 | 实时调参 + 点击剔除误检 |
+| 论文插图模式 | `core/figure_panels.py` | ✅ 正式 | SEM 组合拼图（2×2 等）逐 panel 自动标定+分割+汇总 |
 
 > 约定：**正式数据一律用阈值法**（`particle_analysis_cv` / `batch_analyze` / `figure_panels`）。
 
@@ -17,18 +17,20 @@
 
 | 文件 | 职责 |
 |---|---|
-| `particle_analysis_cv.py` | 核心算法：灰度化、Otsu 滞回二值化、分水岭分离粘连、`analyze()` 统计、导出 |
-| `figure_panels.py` | 论文插图模式：白/黑分隔条拆 panel → 每 panel 半高插值自动标定 → 屏蔽标注区 → 分割 → 汇总 |
-| `batch_analyze.py` | 命令行批处理：文件夹 → 切分组合图 → 统一条件分析 → 汇总表 + 组合图 |
-| `batch_analyze_gui.py` | 图形界面批处理：实时调参、点击剔除、后台线程导出 |
-| `sci_figures.py` | SCI 出版级绘图：`setup_pub_style` / `pub_histogram` / `split_composite` / 组合图 / `compute_stats` |
-| `select_scalebar.py` | 交互式标定（拖选标尺条 → um/px）+ `detect_scalebar_auto` 半高插值自动标定 |
-| `provenance.py` | **溯源元数据**：git commit / 原图 SHA-1 / 标定 / 分割参数 → 嵌入结果 CSV 头部 |
-| `refine_results.py` | 交互式精修（点选/框选剔除误检颗粒） |
-| `make_summary.py` / `visualize_results.py` | 结果汇总表 / 可视化报告 |
+| `core/particle_analysis_cv.py` | 核心算法：灰度化、Otsu 滞回二值化、分水岭分离粘连、`analyze()` 统计、导出 |
+| `core/figure_panels.py` | 论文插图模式：白/黑分隔条拆 panel → 每 panel 半高插值自动标定 → 屏蔽标注区 → 分割 → 汇总 |
+| `core/batch_analyze.py` | 命令行批处理：文件夹 → 切分组合图 → 统一条件分析 → 汇总表 + 组合图 |
+| `core/batch_analyze_gui.py` | 图形界面批处理：实时调参、点击剔除、后台线程导出 |
+| `core/sci_figures.py` | SCI 出版级绘图：`setup_pub_style` / `pub_histogram` / `split_composite` / 组合图 / `compute_stats` |
+| `core/select_scalebar.py` | 交互式标定（拖选标尺条 → um/px）+ `detect_scalebar_auto` 半高插值自动标定 |
+| `core/provenance.py` | **溯源元数据**：git commit / 原图 SHA-1 / 标定 / 分割参数 → 嵌入结果 CSV 头部 |
+| `core/refine_results.py` | 交互式精修（点选/框选剔除误检颗粒） |
+| `core/make_summary.py` / `core/visualize_results.py` | 结果汇总表 / 可视化报告 |
 | `tests/` | 合成真值 pytest 回归（Voronoi 晶粒 + 固定 seed） |
 | `requirements.txt` / `requirements-dev.txt` | 运行依赖 / 开发依赖（pytest） |
-| `run.ps1` / `粒径分析.bat` / `批量分析.bat` | 启动入口 |
+| `run.ps1` / `粒径分析.bat` / `批量分析.bat` | 启动入口（根目录） |
+
+> 所有 Python 源模块集中在 **`core/`**；根目录只保留启动入口、配置与数据。
 
 ## 核心公式与默认参数
 
@@ -73,22 +75,22 @@ python -m venv .venv
 
 ```bash
 # 交互调参（单图，推荐先试这个）
-python particle_analysis_cv.py <图片> --scaling 0.187
+python core/particle_analysis_cv.py <图片> --scaling 0.187
 
 # 命令行批处理（文件夹，统一条件）
-python batch_analyze.py <文件夹> --scaling 0.187 --max-d 20 --cols 2
+python core/batch_analyze.py <文件夹> --scaling 0.187 --max-d 20 --cols 2
 
 # 论文插图模式（组合拼图逐 panel 自动标定）
-python figure_panels.py <组合图> --bar-length 20 [--no-watershed] [--min-d 0.3] [--cal-unc 1.5]
+python core/figure_panels.py <组合图> --bar-length 20 [--no-watershed] [--min-d 0.3] [--cal-unc 1.5]
 
 # 自动标定单图标尺（半高插值）
-python select_scalebar.py <图片> --length 20 --auto
+python core/select_scalebar.py <图片> --length 20 --auto
 
 # GUI 批处理（实时调参 + 点击剔除）
-python batch_analyze_gui.py <文件夹> --scaling 0.187
+python core/batch_analyze_gui.py <文件夹> --scaling 0.187
 
 # 标定比例尺（手动拖选兜底）
-python select_scalebar.py <图片> --length 20
+python core/select_scalebar.py <图片> --length 20
 ```
 
 或直接双击 `粒径分析.bat`（单图） / `批量分析.bat`（文件夹）。

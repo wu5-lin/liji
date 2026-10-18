@@ -1,5 +1,6 @@
 [tool.pytest.ini_options]
 # 让 tests/ 下直接 `import particle_analysis_cv / provenance / synth_grain`，
 # 不再依赖各测试文件里的 sys.path.insert hack
+# 源模块集中在 core/，synth_grain 在 tests/ 下由 pytest 自动加入
 testpaths = ["tests"]
-pythonpath = ["."]
+pythonpath = ["core"]
