@@ -115,7 +115,8 @@ def analyze_figure(image_path, bar_um, scaling_fallback=None,
     from provenance import build_meta
 
     image_path = Path(image_path)
-    rgb = np.array(Image.open(image_path).convert("RGB"))
+    with Image.open(image_path) as im:
+        rgb = np.array(im.convert("RGB"))
     gray_full = cv.to_grayscale(rgb)
     stem = image_path.stem
     if out_dir is None:

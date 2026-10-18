@@ -13,16 +13,16 @@
 import argparse
 from pathlib import Path
 
+import matplotlib
+matplotlib.use("Agg")  # 仅生成图片并保存，无需 GUI 后端
+import matplotlib.pyplot as plt
+from matplotlib.gridspec import GridSpec
 import numpy as np
 import pandas as pd
 from provenance import read_result_csv
-import matplotlib
-matplotlib.use("QtAgg")
-import matplotlib.pyplot as plt
-from matplotlib.gridspec import GridSpec
+from sci_figures import setup_cjk_font, compute_stats
 
-plt.rcParams["font.sans-serif"] = ["SimHei", "Microsoft YaHei", "Arial"]
-plt.rcParams["axes.unicode_minus"] = False
+setup_cjk_font()
 
 
 def main():
@@ -49,17 +49,18 @@ def main():
             continue
         d = df["equivalent_diameter_area"].values.astype(float)
         d = d[np.isfinite(d)]
-        if len(d) == 0:
+        s = compute_stats(d)
+        if s.get("n", 0) == 0:
             continue
         rows.append({
             "图片": f.stem,
-            "颗粒数": len(d),
-            "D10 (um)": round(np.quantile(d, 0.10), 3),
-            "D50 (um)": round(np.quantile(d, 0.50), 3),
-            "D90 (um)": round(np.quantile(d, 0.90), 3),
-            "平均 (um)": round(d.mean(), 3),
-            "CV (%)": round(d.std() / d.mean() * 100, 1),
-            "最大 (um)": round(d.max(), 3),
+            "颗粒数": s["n"],
+            "D10 (um)": round(s["d10"], 3),
+            "D50 (um)": round(s["d50"], 3),
+            "D90 (um)": round(s["d90"], 3),
+            "平均 (um)": round(s["mean"], 3),
+            "CV (%)": round(s["cv"], 1),
+            "最大 (um)": round(s["dmax"], 3),
         })
         datas.append((f.stem, d))
 

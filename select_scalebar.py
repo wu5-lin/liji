@@ -12,31 +12,23 @@ import math
 import sys
 from pathlib import Path
 
-import matplotlib
-matplotlib.use("QtAgg")
 import matplotlib.pyplot as plt
 from matplotlib.widgets import RectangleSelector
 import numpy as np
 from PIL import Image
 
-plt.rcParams["font.sans-serif"] = ["SimHei", "Microsoft YaHei", "Arial"]
-plt.rcParams["axes.unicode_minus"] = False
+from sci_figures import setup_cjk_font
+
+setup_cjk_font()
 
 
 def parse_phys(value):
-    """解析 '20μm'、'50 nm'、'1 mm' 等为 um 数值"""
-    import re
-    s = str(value).strip().lower()
-    m = re.match(r"^([+-]?\d+(?:\.\d+)?(?:e[+-]?\d+)?)\s*(um|µm|μm|nm|mm)?$", s)
-    if not m:
+    """解析 '20μm'、'50 nm'、'1 mm' 等为 um 数值（复用核心模块的统一实现）"""
+    from particle_analysis_cv import parse_length_um
+    try:
+        return parse_length_um(value)
+    except ValueError:
         raise ValueError(f"无效长度: '{value}'")
-    val = float(m.group(1))
-    unit = m.group(2)
-    if unit == "nm":
-        val /= 1000.0
-    elif unit == "mm":
-        val *= 1000.0
-    return val
 
 
 def _longest_run(mask):
@@ -129,7 +121,8 @@ def main():
 
     length_um = parse_phys(args.length)
 
-    img = np.array(Image.open(args.image).convert("L"))
+    with Image.open(args.image) as im:
+        img = np.array(im.convert("L"))
     h, w = img.shape
 
     # ---- 自动检测标尺（半高插值），失败则提示改用手动框选 ----
@@ -147,7 +140,7 @@ def main():
             print(f"计算的比例尺已写入: {args.out}")
         return
 
-    points = {}
+
     if all(v is not None for v in (args.x1, args.y1, args.x2, args.y2)):
         dist_px = math.hypot(args.x2 - args.x1, args.y2 - args.y1)
         scaling = length_um / dist_px
@@ -157,6 +150,7 @@ def main():
             Path(args.out).write_text(str(scaling), encoding="utf-8")
         return
 
+    plt.switch_backend("QtAgg")  # 仅交互式手动框选时才启用 GUI 后端
     fig, ax = plt.subplots(figsize=(10, 8))
     ax.imshow(img, cmap="gray")
     ax.set_title("按住鼠标左键：从标尺条一端拖到另一端（或框住标尺条）", fontsize=12)

@@ -18,18 +18,42 @@
 """
 import sys
 import argparse
-import json
 from pathlib import Path
 
 import numpy as np
 import matplotlib
-matplotlib.use("QtAgg")
+matplotlib.use("QtAgg")  # GUI 程序，确实需要交互后端
 import matplotlib.pyplot as plt
 from matplotlib.widgets import Slider, CheckButtons, Button
+from PIL import Image
 
 import particle_analysis_cv as cv
-import cv2
-from PIL import Image
+from batch_analyze import get_inputs as cv_get_inputs
+from sci_figures import setup_cjk_font
+
+setup_cjk_font()
+
+
+def apply_point_removals(df, keep, pts):
+    """按质心位置剔除手动点击的颗粒（点击点落在质心附近，半径按粒径自适应）。
+    预览（_apply_removals）与导出（_apply_worker）共用，保证所见即所得。"""
+    if not pts or len(df) == 0:
+        return df, keep
+    cy = df["centroid-0"].values
+    cx = df["centroid-1"].values
+    dpx = df["equivalent_diameter_area_px"].values.astype(float)
+    drop = np.zeros(len(df), dtype=bool)
+    for (ry, rx) in pts:
+        dist = np.hypot(cy - ry, cx - rx)
+        r = np.maximum(10.0, 0.6 * dpx)
+        hit = np.where(dist <= r)[0]
+        if len(hit):
+            drop[hit[np.argmin(dist[hit])]] = True  # 只剔除最近的一个
+    if drop.any():
+        keep = keep.copy()
+        keep[df["mask_index"].values[drop].astype(int)] = False
+        df = df[~drop].reset_index(drop=True)
+    return df, keep
 
 
 class BatchGUI:
@@ -52,17 +76,18 @@ class BatchGUI:
         if not files:
             print("该文件夹下未找到图片文件。")
             sys.exit(1)
-        self.entries = []  # (stem, rgb)
+        self.entries = []  # (stem, rgb, 源图路径, panel序号或None)
         for f in files:
-            rgb = np.array(Image.open(f).convert("RGB"))
+            with Image.open(f) as im:
+                rgb = np.array(im.convert("RGB"))
             panels = split_composite(rgb)
             if len(panels) > 1:
                 print(f"组合图 {f.name}: 检测到 {len(panels)} 个子图，自动切分。")
                 for i, (r0, r1, c0, c1) in enumerate(panels):
                     self.entries.append((f"{f.stem}_p{i + 1}",
-                                         rgb[r0:r1, c0:c1].copy()))
+                                         rgb[r0:r1, c0:c1].copy(), f, i + 1))
             else:
-                self.entries.append((f.stem, rgb))
+                self.entries.append((f.stem, rgb, f, None))
 
         self.idx = 0
         self.offset = 0
@@ -87,22 +112,20 @@ class BatchGUI:
 
         self.results_dir = self.folder / "NP-SAM_results"
         self.results_dir.mkdir(parents=True, exist_ok=True)
-        # 清理旧结果（含子目录），避免残留污染本次汇总
+        # 只清理本工具已知产物，避免误删用户放在该目录里的其他文件
         import shutil
-        for old in self.results_dir.iterdir():
+        for name in ("data", "original", "overlay", "histogram"):
+            shutil.rmtree(self.results_dir / name, ignore_errors=True)
+        for name in ("summary_stats.csv", "combined_figure.png",
+                     "combined_sem_figure.png"):
             try:
-                if old.is_dir():
-                    shutil.rmtree(old, ignore_errors=True)
-                else:
-                    old.unlink()
-            except Exception:
+                (self.results_dir / name).unlink()
+            except (FileNotFoundError, OSError):
                 pass
 
         self._build_fig()
 
     # ---------- 参数读写（统一入口，支持“仅调当前图”）----------
-    PKEYS = ("offset", "min_d", "max_d", "invert", "adaptive",
-             "watershed", "drop_border")
 
     def _get_param(self, key, i=None):
         i = self.idx if i is None else i
@@ -124,9 +147,6 @@ class BatchGUI:
             setattr(self, key, value)
 
     # ---------- 计算当前图 ----------
-    def _auto_invert(self, gray):
-        otsu_t, _ = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-        return bool((gray > otsu_t).mean() > 0.55)
 
     def _load(self, i):
         """按图缓存灰度图与预处理结果，避免每次重绘都读盘"""
@@ -176,25 +196,8 @@ class BatchGUI:
         return df, keep
 
     def _apply_removals(self, df, keep):
-        """剔除手动点击的颗粒：点击点落在颗粒质心附近（按颗粒尺寸自适应半径）"""
-        pts = self.removed.get(self.idx, [])
-        if not pts or len(df) == 0:
-            return df, keep
-        cy = df["centroid-0"].values
-        cx = df["centroid-1"].values
-        dpx = df["equivalent_diameter_area_px"].values.astype(float)
-        drop = np.zeros(len(df), dtype=bool)
-        for (ry, rx) in pts:
-            dist = np.hypot(cy - ry, cx - rx)
-            r = np.maximum(10.0, 0.6 * dpx)
-            hit = np.where(dist <= r)[0]
-            if len(hit):
-                drop[hit[np.argmin(dist[hit])]] = True  # 只剔除最近的一个
-        if drop.any():
-            keep = keep.copy()
-            keep[df["mask_index"].values[drop].astype(int)] = False
-            df = df[~drop].reset_index(drop=True)
-        return df, keep
+        """剔除手动点击的颗粒（与导出口径一致，见 apply_point_removals）"""
+        return apply_point_removals(df, keep, self.removed.get(self.idx, []))
 
     def compute(self):
         gray, labels = self._get_seg()
@@ -251,9 +254,9 @@ class BatchGUI:
         self.s_off.on_changed(self._on_offslider)
         self.s_mind.on_changed(self._on_size)
         self.s_maxd.on_changed(self._on_size)
-        self.cb_ws.on_clicked(lambda _: self._sync_checks() or self._redraw())
-        self.cb_inv.on_clicked(lambda _: self._sync_checks() or self._redraw())
-        self.cb_adp.on_clicked(lambda _: self._sync_checks() or self._redraw())
+        self.cb_ws.on_clicked(self._on_check)
+        self.cb_inv.on_clicked(self._on_check)
+        self.cb_adp.on_clicked(self._on_check)
         self.cb_brd.on_clicked(lambda _: self._toggle_border())
         self.cb_ind.on_clicked(lambda _: self._toggle_independent())
         self.b_prev.on_clicked(self._on_prev)
@@ -276,6 +279,10 @@ class BatchGUI:
         self._set_param("adaptive", self.cb_adp.get_status()[0])
         if prev_inv != self._get_param("invert"):
             self._seg_cache.clear()  # 反转值变化，分割缓存失效
+
+    def _on_check(self, _=None):
+        self._sync_checks()
+        self._redraw()
 
     def _sync_widgets(self):
         """把控件显示同步为当前图的生效参数（set_val/set_active 会触发回调）"""
@@ -463,7 +470,7 @@ class BatchGUI:
         datas = []   # (stem, 粒径数组)
         anns = []    # (stem, 标注图 RGB)
         total = len(entries)
-        for k, (stem, rgb) in enumerate(entries):
+        for k, (stem, rgb, src_path, panel_idx) in enumerate(entries):
             if only is not None and k != only:
                 continue
             ov = snap["per_image"].get(k, {}) if snap["independent"] else {}
@@ -478,40 +485,48 @@ class BatchGUI:
                 labels = cv.split_connected(
                     mask, use_watershed=eff("watershed", k, ov),
                     fill_holes=not eff("adaptive", k, ov))
-                df_raw, _ = cv.analyze(gray, labels, snap["scaling"],
+                # 单次 regionprops：先取全部候选（不设上限、不剔边缘），再本地按
+                # max_d 与边缘规则过滤（与 batch_analyze CLI 口径一致）
+                df_all, _ = cv.analyze(gray, labels, snap["scaling"],
                                        eff("min_d", k, ov), 1e9,
                                        drop_border=False, gray=gray)
-                df, keep = cv.analyze(gray, labels, snap["scaling"],
-                                      eff("min_d", k, ov),
-                                      eff("max_d", k, ov),
-                                      drop_border=eff("drop_border", k, ov),
-                                      gray=gray)
-                # 应用手动剔除（按质心位置匹配）
-                pts = snap["removed"].get(k, [])
-                if pts and len(df) > 0:
-                    cy = df["centroid-0"].values
-                    cx = df["centroid-1"].values
-                    dpx = df["equivalent_diameter_area_px"].values.astype(float)
-                    drop = np.zeros(len(df), dtype=bool)
-                    for (ry, rx) in pts:
-                        dist = np.hypot(cy - ry, cx - rx)
-                        r = np.maximum(10.0, 0.6 * dpx)
-                        hit = np.where(dist <= r)[0]
-                        if len(hit):
-                            drop[hit[np.argmin(dist[hit])]] = True
-                    if drop.any():
-                        keep = keep.copy()
-                        keep[df["mask_index"].values[drop].astype(int)] = False
-                        df = df[~drop].reset_index(drop=True)
+                sel = df_all["equivalent_diameter_area"] <= eff("max_d", k, ov)
+                if eff("drop_border", k, ov) and len(df_all):
+                    sel &= ~df_all["touches_border"].astype(bool)
+                df = df_all[sel].reset_index(drop=True)
+                keep = np.zeros(int(labels.max()), dtype=bool)
+                if len(df):
+                    keep[df["mask_index"].to_numpy()] = True
+                # 应用手动剔除（按质心位置匹配，与预览口径一致）
+                df, keep = apply_point_removals(df, keep,
+                                                snap["removed"].get(k, []))
                 if len(df) == 0:
-                    if len(df_raw) > 0:
-                        q.put(("log", f"[警告] {stem}: 分割 {len(df_raw)} 个但全被"
+                    if len(df_all) > 0:
+                        q.put(("log", f"[警告] {stem}: 分割 {len(df_all)} 个但全被"
                                f"粒径/边缘过滤（最大 {eff('max_d', k, ov)} um），"
                                f"可能比例尺偏大。"))
                     else:
                         q.put(("log", f"[警告] {stem}: 未识别到颗粒，跳过。"))
                     continue
-                cv.export_results(self.results_dir, stem, gray, labels, df, keep)
+                # 溯源元数据（与 CLI 导出同口径：源图/标定/全部分割参数）
+                from provenance import build_meta
+                extra = {"entry": stem}
+                if panel_idx is not None:
+                    extra["panel_index"] = panel_idx
+                meta = build_meta(image_path=src_path,
+                                  scaling=snap["scaling"], params={
+                    "mode": "batch_gui",
+                    "offset": eff("offset", k, ov),
+                    "min_d_um": eff("min_d", k, ov),
+                    "max_d_um": eff("max_d", k, ov),
+                    "watershed": eff("watershed", k, ov),
+                    "invert": inv,
+                    "adaptive": bool(eff("adaptive", k, ov)),
+                    "drop_border": bool(eff("drop_border", k, ov)),
+                    "n_manual_removals": len(snap["removed"].get(k, [])),
+                }, extra=extra)
+                cv.export_results(self.results_dir, stem, gray, labels, df,
+                                  keep, meta=meta)
                 d = df["equivalent_diameter_area"].values.astype(float)
                 datas.append((stem, d))
                 try:
@@ -621,8 +636,6 @@ def main():
     BatchGUI(folder, scaling, max_d)
 
 
-# 复用批处理的输入逻辑
-from batch_analyze import get_inputs as cv_get_inputs  # noqa: E402
 
 if __name__ == "__main__":
     from batch_analyze import fix_stdio

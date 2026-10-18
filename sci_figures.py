@@ -17,6 +17,15 @@ import matplotlib.patheffects
 import matplotlib.pyplot as plt
 from scipy.stats import lognorm
 
+# 面板标号字母表（组合图 (a)(b)(c)… 共用）
+PANEL_LETTERS = "abcdefghijklmnopqrstuvwxyz"
+
+
+def setup_cjk_font():
+    """交互/绘图脚本统一中文字体（负号不显示为方块），避免各处重复设置 rcParams。"""
+    matplotlib.rcParams["font.sans-serif"] = ["SimHei", "Microsoft YaHei", "Arial"]
+    matplotlib.rcParams["axes.unicode_minus"] = False
+
 
 def setup_pub_style():
     """高水平 SCI 期刊常用绘图样式（Arial、600dpi、内向刻度、去顶框线）"""
@@ -135,7 +144,7 @@ def _cjk_safe_title(ax, name, **kw):
 
 
 def pub_histogram(ax, d, name=None, panel=None, color="#4C72B0",
-                  show_xlabel=True, show_ylabel=True, xlim=20.0):
+                  show_xlabel=True, show_ylabel=True, xlim=None):
     """在 ax 上绘制单幅 SCI 风格粒径直方图 + log-normal 拟合 + 统计框（无图例）"""
     n, _, _ = ax.hist(d, bins=_hist_bins(d), color=color, edgecolor="black",
                       linewidth=0.6, zorder=2)
@@ -168,7 +177,7 @@ def pub_histogram(ax, d, name=None, panel=None, color="#4C72B0",
                 va="bottom", fontsize=13, fontweight="bold", zorder=4)
     if name:
         _cjk_safe_title(ax, name, fontsize=10, pad=4)
-    ax.set_xlim(0, _hist_xlim(d))
+    ax.set_xlim(0, xlim if xlim is not None else _hist_xlim(d))
     ax.set_ylim(bottom=0)
     if show_xlabel:
         ax.set_xlabel("Equivalent diameter ($\\mu$m)", fontsize=10.5)
@@ -191,7 +200,7 @@ def _agg_figure(figsize):
     return fig
 
 
-def make_combined_histograms(datas, out_path, cols=2, xlim=20.0):
+def make_combined_histograms(datas, out_path, cols=2, xlim=None):
     """
     datas: [(名称, 粒径数组 um), ...] → 组合直方图（(a)(b)(c) 标号，600dpi）
     """
@@ -201,7 +210,7 @@ def make_combined_histograms(datas, out_path, cols=2, xlim=20.0):
         return None
     rows, cols = _grid(n, cols)
     fig = _agg_figure((3.6 * cols, 3.0 * rows))
-    letters = "abcdefghijklmnopqrstuvwxyz"
+    letters = PANEL_LETTERS
     for i, (name, d) in enumerate(datas):
         ax = fig.add_subplot(rows, cols, i + 1)
         pub_histogram(ax, d, name=name, panel=f"({letters[i]})",
@@ -260,7 +269,7 @@ def make_combined_annotated(items, out_path, cols=2):
         return None
     rows, cols = _grid(n, cols)
     fig = _agg_figure((3.4 * cols, 3.4 * rows))
-    letters = "abcdefghijklmnopqrstuvwxyz"
+    letters = PANEL_LETTERS
     for i, (name, img) in enumerate(items):
         ax = fig.add_subplot(rows, cols, i + 1)
         ax.imshow(img, cmap="gray", interpolation="nearest")

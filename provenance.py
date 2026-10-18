@@ -21,6 +21,7 @@ read_result_csv() 兼容读取新版（# 注释头）与旧版（3 行非 # 头�
 import datetime
 import hashlib
 import subprocess
+from functools import lru_cache
 from pathlib import Path
 
 import pandas as pd
@@ -28,8 +29,10 @@ import pandas as pd
 PROVENANCE_TAG = "liji-provenance v1"
 
 
+@lru_cache(maxsize=1)
 def get_git_commit():
-    """当前仓库的短 commit hash（代码版本）；失败返回 'unknown'。"""
+    """当前仓库的短 commit hash（代码版本）；失败返回 'unknown'。
+    结果进程内缓存，批量处理多张图时不再反复 spawn git 子进程。"""
     try:
         r = subprocess.run(
             ["git", "rev-parse", "--short", "HEAD"],

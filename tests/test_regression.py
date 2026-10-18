@@ -3,12 +3,7 @@
 
 运行：.venv/Scripts/python -m pytest tests/ -v
 """
-import os
-import sys
-
 import numpy as np
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import particle_analysis_cv as cv
 from synth_grain import generate

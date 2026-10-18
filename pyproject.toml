@@ -1,0 +1,5 @@
+[tool.pytest.ini_options]
+# 让 tests/ 下直接 `import particle_analysis_cv / provenance / synth_grain`，
+# 不再依赖各测试文件里的 sys.path.insert hack
+testpaths = ["tests"]
+pythonpath = ["."]

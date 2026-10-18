@@ -7,12 +7,12 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
-import pandas as pd
 from PIL import Image
 from provenance import read_result_csv
+from particle_analysis_cv import load_masks_npz
+from sci_figures import setup_cjk_font, compute_stats
 
-plt.rcParams["font.sans-serif"] = ["SimHei", "Microsoft YaHei", "Arial"]
-plt.rcParams["axes.unicode_minus"] = False
+setup_cjk_font()
 
 
 def main():
@@ -31,24 +31,11 @@ def main():
     stem = image_path.stem
 
     # 读取原图
-    img = np.array(Image.open(image_path).convert("L"))
+    with Image.open(image_path) as im:
+        img = np.array(im.convert("L"))
     h, w = img.shape
 
     # 读取 masks（兼容旧版密集格式与新版 labels+keep_ids 紧凑格式）
-    try:
-        from particle_analysis_cv import load_masks_npz
-    except ImportError:
-        def load_masks_npz(p):
-            d = np.load(str(p))
-            if "array" in getattr(d, "files", []):
-                arr = d["array"]
-                if arr.ndim == 3 and arr.shape[-1] < max(arr.shape[0], arr.shape[1]):
-                    arr = np.moveaxis(arr, -1, 0)
-                return arr
-            lab, ids = d["labels"], d["keep_ids"]
-            if len(ids) == 0:
-                return np.zeros((0,) + lab.shape, dtype=bool)
-            return np.stack([lab == int(i) for i in ids], axis=0)
     masks = load_masks_npz(results_dir / "data" / f"{stem}.npz")
 
     # 读取 CSV（自动跳过溯源头部，兼容新旧格式）
@@ -110,12 +97,14 @@ def main():
     # 输出统计
     print("\n========== 粒径统计（已排除比例尺） ==========")
     print(f"颗粒数: {len(d)}")
-    print(f"平均粒径: {d.mean():.3f} +- {d.std():.3f} um")
-    print(f"中位粒径 D50: {d.median():.3f} um")
-    print(f"D10: {d.quantile(0.10):.3f} um")
-    print(f"D90: {d.quantile(0.90):.3f} um")
-    print(f"最小: {d.min():.3f} um  最大: {d.max():.3f} um")
-    print(f"变异系数 CV: {d.std()/d.mean()*100:.1f}%")
+    s = compute_stats(d.values.astype(float))
+    if s.get("n", 0) > 0:
+        print(f"平均粒径: {s['mean']:.3f} +- {s['std']:.3f} um")
+        print(f"中位粒径 D50: {s['d50']:.3f} um")
+        print(f"D10: {s['d10']:.3f} um")
+        print(f"D90: {s['d90']:.3f} um")
+        print(f"最小: {d.min():.3f} um  最大: {s['dmax']:.3f} um")
+        print(f"变异系数 CV: {s['cv']:.1f}%")
     if "solidity" in df.columns:
         print(f"平均圆形度 solidity: {df['solidity'].mean():.3f}")
     if "eccentricity" in df.columns:

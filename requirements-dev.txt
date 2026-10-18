@@ -1,2 +1,2 @@
 # 开发/测试依赖（在 requirements.txt 基础上追加）
-pytest
+pytest==9.1.1

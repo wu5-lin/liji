@@ -22,10 +22,10 @@ import sys
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
+
 from PIL import Image
 
-# 复用核心分析函数（导入即设置 QtAgg 后端，本机已验证可用）
+# 复用核心分析函数（不再强制 GUI 后端，可安全用于无头批处理）
 import particle_analysis_cv as cv
 import cv2
 
@@ -159,7 +159,8 @@ def main():
     from sci_figures import split_composite
     entries = []  # (stem, rgb, 源图路径, panel序号或None)
     for f in files:
-        rgb = np.array(Image.open(f).convert("RGB"))
+        with Image.open(f) as im:
+            rgb = np.array(im.convert("RGB"))
         panels = split_composite(rgb)
         if len(panels) > 1:
             print(f"组合图 {f.name}: 检测到 {len(panels)} 个子图，自动切分。")
@@ -174,18 +175,20 @@ def main():
 
     results_dir = folder / "NP-SAM_results"
     results_dir.mkdir(parents=True, exist_ok=True)
-    # 清理旧结果，避免残留 CSV 污染本次汇总
+    # 只清理本工具已知产物，避免误删用户放在该目录里的其他文件
     import shutil
-    for old in results_dir.iterdir():
+    for name in ("data", "original", "overlay", "histogram"):
+        shutil.rmtree(results_dir / name, ignore_errors=True)
+    for name in ("summary_stats.csv", "combined_figure.png",
+                 "combined_sem_figure.png"):
         try:
-            if old.is_dir():
-                shutil.rmtree(old, ignore_errors=True)
-            else:
-                old.unlink()
-        except Exception:
+            (results_dir / name).unlink()
+        except FileNotFoundError:
+            pass
+        except OSError:
             pass
 
-    summary_rows = []
+
     datas = []  # (stem, 粒径数组) 供组合图
     anns = []   # (stem, 标注图 RGB) 供组合电镜图
     for stem, rgb, src_path, panel_idx in entries:
@@ -198,14 +201,20 @@ def main():
             mask = cv.binary_mask(prep, invert=invert)
             labels = cv.split_connected(mask, use_watershed=use_ws,
                                         fill_holes=True)
-            # 先统计不过滤最大粒径时的颗粒数，用于 0 颗粒诊断
-            df_raw, _ = cv.analyze(labels, labels, scaling, args.min_d, 1e9,
+            # 单次 regionprops：先取全部候选（不设上限、不剔边缘），再本地按
+            # max_d 与边缘规则过滤，避免为诊断再跑一遍昂贵的轮廓/凸包计算
+            df_all, _ = cv.analyze(labels, labels, scaling, args.min_d, 1e9,
                                    drop_border=False, gray=gray)
-            df, keep = cv.analyze(labels, labels, scaling, args.min_d, max_d,
-                                  drop_border=not args.keep_border, gray=gray)
+            sel = df_all["equivalent_diameter_area"] <= max_d
+            if not args.keep_border and len(df_all):
+                sel &= ~df_all["touches_border"].astype(bool)
+            df = df_all[sel].reset_index(drop=True)
+            keep = np.zeros(int(labels.max()), dtype=bool)
+            if len(df):
+                keep[df["mask_index"].to_numpy()] = True
             if len(df) == 0:
-                if len(df_raw) > 0:
-                    print(f"  [警告] 分割出 {len(df_raw)} 个颗粒，但全部超过最大粒径 "
+                if len(df_all) > 0:
+                    print(f"  [警告] 分割出 {len(df_all)} 个颗粒，但全部超过最大粒径 "
                           f"{max_d} um 被过滤。")
                     print(f"        当前比例尺 = {scaling} um/px，若此值偏大（如误把最大粒径 "
                           f"20 当成了比例尺），颗粒换算后会全部超限。请检查比例尺。")

@@ -10,17 +10,16 @@
 import argparse
 from pathlib import Path
 
-import matplotlib
-matplotlib.use("QtAgg")
 import matplotlib.pyplot as plt
 from matplotlib.widgets import RectangleSelector
 import numpy as np
-import pandas as pd
+
 from PIL import Image
 from provenance import read_result_csv
+from particle_analysis_cv import load_masks_npz
+from sci_figures import setup_cjk_font, compute_stats
 
-plt.rcParams["font.sans-serif"] = ["SimHei", "Microsoft YaHei", "Arial"]
-plt.rcParams["axes.unicode_minus"] = False
+setup_cjk_font()
 
 
 def main():
@@ -36,23 +35,10 @@ def main():
         results_dir = Path(args.results)
     stem = image_path.stem
 
-    img = np.array(Image.open(image_path).convert("L"))
+    with Image.open(image_path) as im:
+        img = np.array(im.convert("L"))
     h, w = img.shape
     # 读取 masks（兼容旧版密集格式与新版 labels+keep_ids 紧凑格式）
-    try:
-        from particle_analysis_cv import load_masks_npz
-    except ImportError:
-        def load_masks_npz(p):
-            d = np.load(str(p))
-            if "array" in getattr(d, "files", []):
-                arr = d["array"]
-                if arr.ndim == 3 and arr.shape[-1] < max(arr.shape[0], arr.shape[1]):
-                    arr = np.moveaxis(arr, -1, 0)
-                return arr
-            lab, ids = d["labels"], d["keep_ids"]
-            if len(ids) == 0:
-                return np.zeros((0,) + lab.shape, dtype=bool)
-            return np.stack([lab == int(i) for i in ids], axis=0)
     masks = load_masks_npz(results_dir / "data" / f"{stem}.npz")
     df = read_result_csv(results_dir / "data" / f"{stem}.csv").reset_index(drop=True)
 
@@ -60,12 +46,16 @@ def main():
     if n == 0:
         print("没有可精修的颗粒")
         return
+    # 预计算各颗粒像素坐标（仅一次），供点击/框选命中判定复用，
+    # 避免每次鼠标事件都对全部 mask 重做 O(H*W) 的 np.where 扫描
+    pix = [np.where(m) for m in masks]
     removed = set()
     last_removed = []  # 用于右键撤销
 
     rng = np.random.RandomState(42)
     colors = rng.rand(n, 3)
 
+    plt.switch_backend("QtAgg")  # 交互式精修需要 GUI 后端
     fig, (axL, axR) = plt.subplots(1, 2, figsize=(14, 7))
     axL.imshow(img, cmap="gray")
     axL.set_title("原始 SEM 图像", fontsize=13)
@@ -94,11 +84,8 @@ def main():
 
     def find_at(cx, cy, tol=8):
         best, best_d = -1, tol * tol
-        for i, m in enumerate(masks):
-            if i in removed:
-                continue
-            ys, xs = np.where(m)
-            if len(xs) == 0:
+        for i, (ys, xs) in enumerate(pix):
+            if i in removed or len(xs) == 0:
                 continue
             d2 = (xs - cx) ** 2 + (ys - cy) ** 2
             d = d2.min()
@@ -127,11 +114,8 @@ def main():
         x0, x1 = sorted([eclick.xdata, erelease.xdata])
         y0, y1 = sorted([eclick.ydata, erelease.ydata])
         batch = []
-        for i, m in enumerate(masks):
-            if i in removed:
-                continue
-            ys, xs = np.where(m)
-            if len(xs) == 0:
+        for i, (ys, xs) in enumerate(pix):
+            if i in removed or len(xs) == 0:
                 continue
             inside = (xs >= x0) & (xs <= x1) & (ys >= y0) & (ys <= y1)
             if inside.sum() > 0:
@@ -205,12 +189,13 @@ def main():
     print("\n========== 精修后粒径统计 ==========")
     print(f"颗粒数: {len(d)}")
     if len(d) > 0:
-        print(f"平均粒径: {d.mean():.3f} ± {d.std():.3f} um")
-        print(f"中位粒径 D50: {d.median():.3f} um")
-        print(f"D10: {d.quantile(0.10):.3f} um")
-        print(f"D90: {d.quantile(0.90):.3f} um")
-        print(f"最小: {d.min():.3f} um  最大: {d.max():.3f} um")
-        print(f"变异系数 CV: {d.std() / d.mean() * 100:.1f}%")
+        s = compute_stats(d.values.astype(float))
+        print(f"平均粒径: {s['mean']:.3f} ± {s['std']:.3f} um")
+        print(f"中位粒径 D50: {s['d50']:.3f} um")
+        print(f"D10: {s['d10']:.3f} um")
+        print(f"D90: {s['d90']:.3f} um")
+        print(f"最小: {d.min():.3f} um  最大: {s['dmax']:.3f} um")
+        print(f"变异系数 CV: {s['cv']:.1f}%")
         if "solidity" in df_keep.columns:
             print(f"平均圆形度 solidity: {df_keep['solidity'].mean():.3f}")
         if "eccentricity" in df_keep.columns:
