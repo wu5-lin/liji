@@ -21,8 +21,6 @@ import sys
 from pathlib import Path
 
 import cv2
-import matplotlib
-matplotlib.use("QtAgg")
 import matplotlib.pyplot as plt
 from matplotlib.widgets import Slider, CheckButtons
 import numpy as np
@@ -35,13 +33,23 @@ from skimage.measure import label, regionprops
 plt.rcParams["font.sans-serif"] = ["SimHei", "Microsoft YaHei", "Arial"]
 plt.rcParams["axes.unicode_minus"] = False
 
+# 分割/过滤常量（集中定义，避免魔法数字散落各处）
+SPLIT_MIN_AREA_PX = 800       # 仅对面积大于此值的连通域尝试分水岭
+FILL_HOLE_MAX_AREA_PX = 256   # 只填面积不超过此值的内部小孔
+HYSTERESIS_MIN_DIFF = 15.0    # 阈值动程小于此值时不启用滞回
+HYSTERESIS_MAX_MARGIN = 20.0  # 向背景侧延伸的最大灰度余量
+HYSTERESIS_MARGIN_FRAC = 0.3  # 低阈值相对动程的延伸比例
 
-def parse_scaling(value):
-    """解析比例尺，支持 '0.187'、'20μm'、'50 nm' 等格式，统一为 um/px"""
-    s = str(value).strip().lower()
-    m = re.match(r"^([+-]?\d+(?:\.\d+)?(?:e[+-]?\d+)?)\s*(um|µm|μm|nm|mm)?$", s)
+
+_LENGTH_RE = re.compile(
+    r"^([+-]?\d+(?:\.\d+)?(?:e[+-]?\d+)?)\s*(um|µm|μm|nm|mm)?$")
+
+
+def parse_length_um(value):
+    """解析长度字符串（'0.187'、'20μm'、'50 nm'、'1 mm'）为 um 数值；无效抛 ValueError。"""
+    m = _LENGTH_RE.match(str(value).strip().lower())
     if not m:
-        raise argparse.ArgumentTypeError(f"无效的比例尺: '{value}'")
+        raise ValueError(f"无效的长度: '{value}'")
     val = float(m.group(1))
     unit = m.group(2)
     if unit == "nm":
@@ -49,6 +57,14 @@ def parse_scaling(value):
     elif unit == "mm":
         val *= 1000.0
     return val
+
+
+def parse_scaling(value):
+    """argparse 类型：解析比例尺，支持 '0.187'、'20μm'、'50 nm' 等格式，统一为 um/px"""
+    try:
+        return parse_length_um(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"无效的比例尺: '{value}'")
 
 
 def to_grayscale(img):
@@ -88,7 +104,8 @@ def binary_mask(gray, offset=0, use_adaptive=False, invert=False,
         if not hysteresis:
             return mask_hi
         diff = med - t_high
-        margin = min(20.0, 0.3 * diff) if diff >= 15 else 0.0
+        margin = (min(HYSTERESIS_MAX_MARGIN, HYSTERESIS_MARGIN_FRAC * diff)
+                  if diff >= HYSTERESIS_MIN_DIFF else 0.0)
         if margin <= 0:
             return mask_hi
         t_low = min(254, t_high + margin)
@@ -98,7 +115,8 @@ def binary_mask(gray, offset=0, use_adaptive=False, invert=False,
         if not hysteresis:
             return mask_hi
         diff = t_high - med
-        margin = min(20.0, 0.3 * diff) if diff >= 15 else 0.0
+        margin = (min(HYSTERESIS_MAX_MARGIN, HYSTERESIS_MARGIN_FRAC * diff)
+                  if diff >= HYSTERESIS_MIN_DIFF else 0.0)
         if margin <= 0:
             return mask_hi
         t_low = max(1, t_high - margin)
@@ -117,7 +135,7 @@ def binary_mask(gray, offset=0, use_adaptive=False, invert=False,
     return lut[lab]
 
 
-def split_connected(mask, use_watershed=True, split_min_area=800,
+def split_connected(mask, use_watershed=True, split_min_area=SPLIT_MIN_AREA_PX,
                     fill_holes=True):
     """
     对二值 mask 做连通域标记。
@@ -136,7 +154,7 @@ def split_connected(mask, use_watershed=True, split_min_area=800,
             lab_h, n_h = ndi.label(holes)
             sizes_h = np.bincount(lab_h.ravel())
             small = np.zeros(n_h + 1, dtype=bool)
-            small[1:][sizes_h[1:] <= 256] = True
+            small[1:][sizes_h[1:] <= FILL_HOLE_MAX_AREA_PX] = True
             mask = mask | (small[lab_h])
     labels = label(mask)
     if not use_watershed or labels.max() == 0:
@@ -190,11 +208,17 @@ def split_connected(mask, use_watershed=True, split_min_area=800,
             copy_region(i, y0, y1, x0, x1)
             continue
 
-        markers = markers + 1
-        markers[sub == 0] = 0
+        # connectedComponents 已给出正确的种子图「0=未知 / 1..k=距离峰种子」。
+        # 切勿再 +1 —— 那会把连通域内部整片变成又一枚覆盖全域的种子，
+        # 分水岭便无从在内部劈开（粘连颗粒永远拆不开）。
         rgb = cv2.cvtColor(sub * 255, cv2.COLOR_GRAY2BGR)
         ws = cv2.watershed(rgb, markers)
-        sub_labels = label(ws > 0)
+        # 背景(未知区)也会被 watershed 填充并分到某枚种子，按 sub 掩掉，
+        # 只保留颗粒内部的盆地划分。
+        ws[sub == 0] = 0
+        # -1 是分水岭脊线；必须用 4 连通计数，8 连通会把窄脊线对角“漏接”
+        # 而把相邻两个盆地并回同一个连通域。
+        sub_labels = label(ws > 0, connectivity=1)
         for sl_i in range(1, sub_labels.max() + 1):
             out[y0:y1, x0:x1][sub_labels == sl_i] = next_label
             next_label += 1
@@ -233,10 +257,7 @@ def analyze(mask, labels, scaling, min_d, max_d, drop_border=True, gray=None):
             if (props.extent > 0.90 and aspect > 3.0
                     and props.intensity_mean > 200):
                 continue
-        bb = props.bbox  # min_row, min_col, max_row, max_col
-        touches_border = bb[0] == 0 or bb[1] == 0 or bb[2] >= h or bb[3] >= w
-        if drop_border and touches_border:
-            continue
+
         keep[i - 1] = True
         # solidity：OpenCV 凸包栅格化（比 skimage 快 ~20 倍，定义一致）
         rh, cw = bb[2] - bb[0], bb[3] - bb[1]
@@ -319,10 +340,8 @@ def export_results(out_dir, stem, gray, labels, df, keep, meta=None):
 
     # 原始图（灰度）+ 轮廓标注图（SCI 风格，不遮挡组织）
     # 注意：cv2.imwrite 不支持中文路径，须用 imencode+tofile
-    import cv2 as _cv2
-
     def _imwrite(path, img_bgr_or_gray):
-        ok, buf = _cv2.imencode(path.suffix, img_bgr_or_gray)
+        ok, buf = cv2.imencode(path.suffix, img_bgr_or_gray)
         if ok:
             buf.tofile(str(path))
         return ok
@@ -332,7 +351,7 @@ def export_results(out_dir, stem, gray, labels, df, keep, meta=None):
     try:
         from sci_figures import annotate_overlay
         ann = annotate_overlay(gray, labels, keep_ids)
-        _imwrite(overlay_path, _cv2.cvtColor(ann, _cv2.COLOR_RGB2BGR))
+        _imwrite(overlay_path, cv2.cvtColor(ann, cv2.COLOR_RGB2BGR))
     except Exception as e:
         print(f"[警告] 标注图生成失败: {e}")
 
@@ -490,6 +509,7 @@ def print_stats(df, labels=None, scaling=None, keep=None, cal_rel_unc=0.0):
 
 def interactive(gray, scaling, out_dir, stem, image_path=None, cal_rel_unc=0.0):
     """交互式调参窗口"""
+    plt.switch_backend("QtAgg")  # 仅在需要交互窗口时才启用 GUI 后端
     h, w = gray.shape
     prep = preprocess(gray)
 
@@ -659,7 +679,8 @@ def main():
     out_dir = Path(args.output) if args.output else image_path.parent / "NP-SAM_results"
     stem = image_path.stem
 
-    img = np.array(Image.open(image_path).convert("RGB"))
+    with Image.open(image_path) as im:
+        img = np.array(im.convert("RGB"))
     gray = to_grayscale(img)
     prep = preprocess(gray)
 
