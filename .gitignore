@@ -12,6 +12,7 @@ batch_config.json
 test_sem.png
 *.npy
 *.npz
+测试SEM图/
 
 # 测试缓存
 .pytest_cache/
