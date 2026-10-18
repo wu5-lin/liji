@@ -20,6 +20,11 @@ from scipy.stats import lognorm
 # 面板标号字母表（组合图 (a)(b)(c)… 共用）
 PANEL_LETTERS = "abcdefghijklmnopqrstuvwxyz"
 
+# 期刊印刷栏宽（Nature/Elsevier/ACS 通行标准）
+MM = 1.0 / 25.4                 # mm → inch
+SINGLE_COL_IN = 89 * MM         # 单栏 89 mm ≈ 3.50 in
+DOUBLE_COL_IN = 183 * MM        # 双栏 183 mm ≈ 7.20 in
+
 
 def setup_cjk_font():
     """交互/绘图脚本统一中文字体（负号不显示为方块），避免各处重复设置 rcParams。"""
@@ -28,30 +33,38 @@ def setup_cjk_font():
 
 
 def setup_pub_style():
-    """高水平 SCI 期刊常用绘图样式（Arial、600dpi、内向刻度、去顶框线）"""
+    """高水平 SCI 期刊印刷级样式。
+
+    - 字号 7-8pt：组合图按最终印刷尺寸（单栏 89mm/双栏 183mm）设计，
+      印出后与正文 10pt 视觉匹配（期刊要求图内最小字号 ≥5-7pt）
+    - pdf/ps.fonttype=42：TrueType 字体嵌入（多数期刊印前检查硬性要求）
+    - 内向刻度、去顶右边框冗余、600dpi
+    """
     matplotlib.rcParams.update({
         "font.family": "sans-serif",
         "font.sans-serif": ["Arial", "Helvetica", "Times New Roman",
                             "Microsoft YaHei", "SimHei",
                             "STIXGeneral", "DejaVu Sans"],
         "mathtext.fontset": "stix",
-        "axes.linewidth": 1.0,
-        "axes.labelsize": 11,
-        "axes.titlesize": 11,
-        "xtick.labelsize": 9,
-        "ytick.labelsize": 9,
+        "pdf.fonttype": 42,
+        "ps.fonttype": 42,
+        "axes.linewidth": 0.8,
+        "axes.labelsize": 8,
+        "axes.titlesize": 8,
+        "xtick.labelsize": 7,
+        "ytick.labelsize": 7,
         "xtick.direction": "in",
         "ytick.direction": "in",
         "xtick.top": False,
         "ytick.right": True,
         "xtick.minor.visible": True,
         "ytick.minor.visible": True,
-        "xtick.major.size": 4.0,
-        "ytick.major.size": 4.0,
-        "xtick.minor.size": 2.2,
-        "ytick.minor.size": 2.2,
-        "xtick.major.pad": 3.0,
-        "ytick.major.pad": 3.0,
+        "xtick.major.size": 3.0,
+        "ytick.major.size": 3.0,
+        "xtick.minor.size": 1.6,
+        "ytick.minor.size": 1.6,
+        "xtick.major.pad": 2.0,
+        "ytick.major.pad": 2.0,
         "legend.frameon": False,
         "axes.unicode_minus": False,
         "savefig.dpi": 600,
@@ -145,15 +158,18 @@ def _cjk_safe_title(ax, name, **kw):
 
 def pub_histogram(ax, d, name=None, panel=None, color="#4C72B0",
                   show_xlabel=True, show_ylabel=True, xlim=None):
-    """在 ax 上绘制单幅 SCI 风格粒径直方图 + log-normal 拟合 + 统计框（无图例）"""
+    """在 ax 上绘制单幅 SCI 风格粒径直方图 + log-normal 拟合 + 统计框（无图例）。
+
+    字号按最终印刷尺寸设计（label 8pt / tick 7pt / 统计框 6.5pt），
+    面板标号置于轴内左上角（白描边防遮挡），保证不被裁剪。"""
     n, _, _ = ax.hist(d, bins=_hist_bins(d), color=color, edgecolor="black",
-                      linewidth=0.6, zorder=2)
+                      linewidth=0.5, zorder=2)
 
     try:
         sigma, loc, scale = _lognorm_params(d)
         x = np.linspace(max(float(d.min()), 1e-3), float(d.max()), 300)
         pdf = lognorm.pdf(x, sigma, loc, scale)
-        ax.plot(x, pdf * (n.max() / pdf.max()), color="#C44E52", lw=1.4,
+        ax.plot(x, pdf * (n.max() / pdf.max()), color="#C44E52", lw=1.0,
                 zorder=3)
         # scipy lognorm 约定：floc=0 时拟合中位数 = scale（=exp(mu)）。
         # 曾误用 exp(loc)——loc 被固定为 0，恒等于 1.00，四个面板显示
@@ -168,24 +184,26 @@ def pub_histogram(ax, d, name=None, panel=None, color="#4C72B0",
              f"CV = {cv:.1f} %"]
     if fit_d50 is not None:
         lines.append(f"Fit D$_{{50}}$ = {fit_d50:.2f} " + "$\\mu$m")
-    # 无框图例：仅半透明白底提高可读性，不带边框线
+    # 统计框：接近不透明白底（印前检查不建议大面积透明度）
     ax.text(0.97, 0.95, "\n".join(lines), transform=ax.transAxes,
-            ha="right", va="top", fontsize=8.5, linespacing=1.4,
-            bbox=dict(boxstyle="round,pad=0.3", fc="white", ec="none",
-                      alpha=0.65), zorder=4)
+            ha="right", va="top", fontsize=6.5, linespacing=1.35,
+            bbox=dict(boxstyle="round,pad=0.25", fc="white", ec="none",
+                      alpha=0.85), zorder=4)
 
     if panel is not None:
-        # 面板标号放坐标轴外左上角，避免与直方图柱重叠
-        ax.text(-0.18, 1.02, panel, transform=ax.transAxes, ha="left",
-                va="bottom", fontsize=13, fontweight="bold", zorder=4)
+        # 面板标号轴内左上角，白描边；轴外标号在固定尺寸导出时可能被裁
+        ax.text(0.03, 0.97, panel, transform=ax.transAxes, ha="left",
+                va="top", fontsize=8, fontweight="bold", zorder=4,
+                path_effects=[matplotlib.patheffects.withStroke(
+                    linewidth=1.6, foreground="white")])
     if name:
-        _cjk_safe_title(ax, name, fontsize=10, pad=4)
+        _cjk_safe_title(ax, name, fontsize=8, pad=2.5)
     ax.set_xlim(0, xlim if xlim is not None else _hist_xlim(d))
     ax.set_ylim(bottom=0)
     if show_xlabel:
-        ax.set_xlabel("Equivalent diameter ($\\mu$m)", fontsize=10.5)
+        ax.set_xlabel("Equivalent diameter ($\\mu$m)")
     if show_ylabel:
-        ax.set_ylabel("Number of particles", fontsize=10.5)
+        ax.set_ylabel("Number of particles")
 
 
 def _grid(n, cols):
@@ -203,25 +221,49 @@ def _agg_figure(figsize):
     return fig
 
 
+def _col_width_in(cols):
+    """组合图总宽：≥2 列取双栏 183mm，单列取单栏 89mm（期刊印刷标准）"""
+    return DOUBLE_COL_IN if cols >= 2 else SINGLE_COL_IN
+
+
+def _save_pub(fig, out_path, also_pdf=True, also_tiff=False):
+    """期刊投稿级保存：主 PNG 600dpi + 可选矢量 PDF / 位图 TIFF。
+
+    不用 bbox_inches='tight'——它会改变输出尺寸，破坏精确栏宽；
+    布局由 tight_layout 负责，保证输出页面尺寸 == figsize。"""
+    out_path = Path(out_path)
+    fig.savefig(out_path, dpi=600, facecolor="white")
+    if also_pdf:
+        fig.savefig(out_path.with_suffix(".pdf"), facecolor="white")
+    if also_tiff:
+        # SEM 类位图组合，部分期刊要求单独提交 600dpi TIFF
+        fig.savefig(out_path.with_suffix(".tiff"), dpi=600,
+                    facecolor="white", pil_kwargs={"compression": "tiff_lzw"})
+    return out_path
+
+
 def make_combined_histograms(datas, out_path, cols=2, xlim=None):
     """
-    datas: [(名称, 粒径数组 um), ...] → 组合直方图（(a)(b)(c) 标号，600dpi）
+    datas: [(名称, 粒径数组 um), ...] → 组合直方图（(a)(b)(c) 标号）
+
+    输出：主 PNG（600dpi，宽度精确 89/183mm）+ 同名矢量 PDF（字体嵌入）。
     """
     setup_pub_style()
     n = len(datas)
     if n == 0:
         return None
     rows, cols = _grid(n, cols)
-    fig = _agg_figure((3.6 * cols, 3.0 * rows))
+    w_in = _col_width_in(cols)
+    h_in = w_in / cols * 0.83 * rows   # 子图保持 3.6:3.0 宽高比
+    fig = _agg_figure((w_in, h_in))
     letters = PANEL_LETTERS
     for i, (name, d) in enumerate(datas):
         ax = fig.add_subplot(rows, cols, i + 1)
         pub_histogram(ax, d, name=name, panel=f"({letters[i]})",
                       show_xlabel=(i // cols == rows - 1),
                       show_ylabel=(i % cols == 0), xlim=xlim)
-    fig.tight_layout(pad=1.0, w_pad=1.6, h_pad=1.8)
-    fig.savefig(out_path, dpi=600, bbox_inches="tight", facecolor="white")
-    return Path(out_path)
+    fig.tight_layout(pad=0.5, w_pad=1.2, h_pad=1.2)
+    return _save_pub(fig, out_path, also_pdf=True)
 
 
 def annotate_overlay(gray, labels, keep_ids, seed=42, thickness=3):
@@ -264,31 +306,35 @@ def annotate_overlay(gray, labels, keep_ids, seed=42, thickness=3):
 
 def make_combined_annotated(items, out_path, cols=2):
     """
-    items: [(名称, 标注图RGB uint8), ...] -> 组合标注电镜图, (a)(b)(c) 标号, 600dpi
+    items: [(名称, 标注图RGB uint8), ...] -> 组合标注电镜图, (a)(b)(c) 标号
+
+    输出：主 PNG（600dpi，宽度精确 89/183mm）+ 同名 PDF + 600dpi TIFF
+    （SEM 位图类组合，期刊常要求 TIFF 单独提交）。
     """
     setup_pub_style()
     n = len(items)
     if n == 0:
         return None
     rows, cols = _grid(n, cols)
-    fig = _agg_figure((3.4 * cols, 3.4 * rows))
+    w_in = _col_width_in(cols)
+    h_in = w_in / cols * rows          # 正方形子图
+    fig = _agg_figure((w_in, h_in))
     letters = PANEL_LETTERS
     for i, (name, img) in enumerate(items):
         ax = fig.add_subplot(rows, cols, i + 1)
         ax.imshow(img, cmap="gray", interpolation="nearest")
-        _cjk_safe_title(ax, name, fontsize=10, pad=4)
+        _cjk_safe_title(ax, name, fontsize=8, pad=2.5)
         ax.text(0.03, 0.97, f"({letters[i]})", transform=ax.transAxes,
-                ha="left", va="top", fontsize=13, fontweight="bold",
+                ha="left", va="top", fontsize=8, fontweight="bold",
                 color="white",
                 path_effects=[matplotlib.patheffects.withStroke(
-                    linewidth=2.2, foreground="black")])
+                    linewidth=1.6, foreground="black")])
         ax.set_xticks([])
         ax.set_yticks([])
         for s in ax.spines.values():
             s.set_visible(False)
-    fig.tight_layout(pad=0.6, w_pad=0.8, h_pad=1.0)
-    fig.savefig(out_path, dpi=600, bbox_inches="tight", facecolor="white")
-    return Path(out_path)
+    fig.tight_layout(pad=0.3, w_pad=0.4, h_pad=0.6)
+    return _save_pub(fig, out_path, also_pdf=True, also_tiff=True)
 
 
 def compute_stats(d):

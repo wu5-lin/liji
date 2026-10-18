@@ -21,3 +21,7 @@ test_sem.png
 .idea/
 Thumbs.db
 Desktop.ini
+
+# 分析产物（可用代码随时重新生成）
+测试SEM图/*_figure_results/
+*/NP-SAM_results/

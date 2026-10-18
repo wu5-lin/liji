@@ -15,12 +15,11 @@ from pathlib import Path
 
 import matplotlib
 matplotlib.use("Agg")  # 仅生成图片并保存，无需 GUI 后端
-import matplotlib.pyplot as plt
-from matplotlib.gridspec import GridSpec
 import numpy as np
 import pandas as pd
 from provenance import read_result_csv
-from sci_figures import setup_cjk_font, compute_stats
+from sci_figures import (setup_cjk_font, compute_stats,
+                         make_combined_histograms)
 
 setup_cjk_font()
 
@@ -76,53 +75,10 @@ def main():
     print(f"平均 CV : {sumdf['CV (%)'].mean():.1f} %")
     print(f"汇总表: {rdir / 'summary_stats.csv'}")
 
-    # ===== 组合图 =====
-    n = len(datas)
-    cols = max(1, min(args.cols, n))
-    rows_n = int(np.ceil(n / cols))
-    fig = plt.figure(figsize=(4.2 * cols, 3.4 * rows_n), dpi=300)
-    gs = GridSpec(rows_n, cols, figure=fig)
-
-    for i, (name, d) in enumerate(datas):
-        r = i // cols
-        c = i % cols
-        ax = fig.add_subplot(gs[r, c])
-
-        dmax = max(10.0, float(d.max()))
-        bins = list(np.arange(0, 10.5, 0.5))
-        bins += list(np.arange(12, min(dmax * 1.1 + 2, 10.5 + 0.5 * 60), 2))
-        ax.hist(d, bins=bins, edgecolor="k", alpha=0.6, color="#0081C6")
-
-        # log-normal 拟合曲线
-        try:
-            from scipy.stats import lognorm
-            sigma, loc, scale = lognorm.fit(d, floc=0)
-            x = np.linspace(d.min(), d.max(), 200)
-            pdf = lognorm.pdf(x, sigma, loc, scale)
-            top = ax.get_ylim()[1] if ax.get_ylim()[1] > 0 else 1
-            ax.plot(x, pdf / pdf.max() * top * 0.9, "r-", lw=1.2,
-                    label=f"D50={np.exp(loc):.2f} um")
-            ax.legend(fontsize=7, loc="upper right")
-        except Exception:
-            pass
-
-        info = (f"N={len(d)}\nD50={np.median(d):.2f} um\n"
-                f"CV={d.std() / d.mean() * 100:.1f}%")
-        ax.text(0.97, 0.95, info, transform=ax.transAxes, ha="right", va="top",
-                fontsize=7, bbox=dict(boxstyle="round,pad=0.3", fc="white", alpha=0.85))
-        ax.set_title(name, fontsize=9)
-        ax.set_xlim(0, 20)
-        ax.tick_params(labelsize=7)
-        if r == rows_n - 1:
-            ax.set_xlabel("等效直径 D_eq (um)", fontsize=8)
-        if c == 0:
-            ax.set_ylabel("颗粒数量", fontsize=8)
-
-    plt.tight_layout(pad=0.3)
+    # ===== 组合图（SCI 印刷级：精确栏宽 + 600dpi PNG + 矢量 PDF） =====
     out = rdir / "combined_figure.png"
-    plt.savefig(out, dpi=300, bbox_inches="tight")
-    plt.close(fig)
-    print(f"组合图: {out}")
+    make_combined_histograms(datas, out, cols=args.cols)
+    print(f"组合图: {out}（另有同名 .pdf 矢量版）")
 
 
 if __name__ == "__main__":

@@ -356,21 +356,23 @@ def export_results(out_dir, stem, gray, labels, df, keep, meta=None):
         print(f"[警告] 标注图生成失败: {e}")
 
     # 直方图（SCI 出版风格：英文、统计框、log-normal 拟合；Agg 离屏渲染）
-    from sci_figures import setup_pub_style, pub_histogram
+    # 单栏 89mm 精确宽度 + 600dpi PNG + 矢量 PDF（字体嵌入）
+    from sci_figures import (setup_pub_style, pub_histogram,
+                             _save_pub, SINGLE_COL_IN)
     setup_pub_style()
-    fig = Figure(figsize=(4.2, 3.4))
+    fig = Figure(figsize=(SINGLE_COL_IN, SINGLE_COL_IN * 0.81))
     FigureCanvasAgg(fig)
     ax = fig.add_subplot(111)
     if len(df) > 0:
         d = df["equivalent_diameter_area"].values.astype(float)
         pub_histogram(ax, d, name=stem)
     else:
-        ax.set_xlabel("Equivalent diameter ($\\mu$m)", fontsize=10.5)
-        ax.set_ylabel("Number of particles", fontsize=10.5)
-        ax.set_title(stem, fontsize=10)
-    fig.tight_layout()
+        ax.set_xlabel("Equivalent diameter ($\\mu$m)")
+        ax.set_ylabel("Number of particles")
+        ax.set_title(stem)
+    fig.tight_layout(pad=0.5)
     hist_path = d_hist / f"{stem}.png"
-    fig.savefig(hist_path, dpi=600, bbox_inches="tight", facecolor="white")
+    _save_pub(fig, hist_path, also_pdf=True)
 
     return csv_path, overlay_path, hist_path
 

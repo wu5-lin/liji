@@ -55,10 +55,13 @@ def test_batch_analyze_end_to_end(tmp_path, monkeypatch, capsys):
     ba.main()  # 不应抛异常
 
     out = folder / "NP-SAM_results"
-    # 产物齐全
+    # 产物齐全（含投稿级 PDF 矢量 / TIFF 位图副本）
     assert (out / "summary_stats.csv").is_file()
     assert (out / "combined_figure.png").is_file()
+    assert (out / "combined_figure.pdf").is_file()
     assert (out / "combined_sem_figure.png").is_file()
+    assert (out / "combined_sem_figure.pdf").is_file()
+    assert (out / "combined_sem_figure.tiff").is_file()
     for stem in ("a", "b"):
         csv_path = out / "data" / f"{stem}.csv"
         assert csv_path.is_file(), f"缺少 {csv_path}"

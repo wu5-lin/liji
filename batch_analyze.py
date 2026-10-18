@@ -179,8 +179,10 @@ def main():
     import shutil
     for name in ("data", "original", "overlay", "histogram"):
         shutil.rmtree(results_dir / name, ignore_errors=True)
-    for name in ("summary_stats.csv", "combined_figure.png",
-                 "combined_sem_figure.png"):
+    for name in ("summary_stats.csv",
+                 "combined_figure.png", "combined_figure.pdf",
+                 "combined_sem_figure.png", "combined_sem_figure.pdf",
+                 "combined_sem_figure.tiff"):
         try:
             (results_dir / name).unlink()
         except FileNotFoundError:
