@@ -29,6 +29,19 @@ def test_compute_stats_empty():
     assert compute_stats([])["n"] == 0
 
 
+def test_pub_histogram_fit_d50_varies():
+    """回归：拟合 D50 曾误用 exp(loc)（loc 被 floc=0 固定，恒为 1.00）。
+    正确值是 scale；两幅不同分布的拟合 D50 必须明显不同且接近各自真值。"""
+    from sci_figures import _lognorm_params
+    rng = np.random.RandomState(0)
+    for true_d50 in (2.0, 5.0):
+        d = rng.lognormal(np.log(true_d50), 0.5, 2000)
+        sigma, loc, scale = _lognorm_params(d)
+        assert loc == 0                                  # floc=0 固定
+        assert scale == pytest.approx(true_d50, rel=0.05)
+        assert np.exp(loc) == 1.0                        # bug 值恒 1.0
+
+
 # --------------------------------------------------------------------------
 # 比例尺 / 长度解析（核心模块与 select_scalebar 复用同一实现）
 # --------------------------------------------------------------------------
@@ -55,6 +68,31 @@ def test_select_scalebar_reuses_parser():
     assert parse_phys("50 nm") == pytest.approx(0.05)
     with pytest.raises(ValueError):
         parse_phys("bad")
+
+
+# --------------------------------------------------------------------------
+# 标尺自动检测（步骤1必须取"最长"白板行，而非首个达标行）
+# --------------------------------------------------------------------------
+def test_detect_scalebar_prefers_longest_run():
+    """回归：run[1] > best[1] 索引错位曾让"首个达标行"永远获胜。
+    构造：x0=600（>条宽 240）且标尺顶部有一行抗锯齿过渡行（仅 150px 达标）。
+    修复前 best 卡在过渡行 → 宽度 ≈150；修复后应取 240px 完整行。"""
+    from select_scalebar import detect_scalebar_auto
+    g = np.full((300, 900), 100, np.uint8)   # 暗背景
+    g[200:216, 600:840] = 255                # 标尺白板（完整 240px，x0=600）
+    g[199, 600:750] = 255                    # 顶部的过渡行（仅 150px）
+    bar = detect_scalebar_auto(g)
+    assert bar is not None
+    assert abs(bar["width_px"] - 240.0) < 2.0
+
+
+def test_detect_scalebar_single_full_bar():
+    from select_scalebar import detect_scalebar_auto
+    g = np.full((300, 900), 100, np.uint8)
+    g[200:216, 300:540] = 255
+    bar = detect_scalebar_auto(g)
+    assert bar is not None
+    assert abs(bar["width_px"] - 240.0) < 2.0
 
 
 # --------------------------------------------------------------------------

@@ -59,7 +59,11 @@ def detect_scalebar_auto(gray, top_frac=0.55, bright_thr=232, min_run=80,
         run = _longest_run(gray[y] > bright_thr)
         if run is None or run[1] < min_run:
             continue
-        if best is None or run[1] > best[1]:
+        # 取"最长"白板行：必须与 best[2]（长度）比较。
+        # 曾误写成 run[1] > best[1]（拿长度与 x0 坐标比较），当标尺
+        # 起始坐标 x0 > 条宽时首个达标行永远获胜——若那是抗锯齿
+        # 过渡行（只有部分像素达标），标定会偏大近一倍。
+        if best is None or run[1] > best[2]:
             best = (y, run[0], run[1])
     if best is None:
         return None
