@@ -496,7 +496,8 @@ def print_stats(df, labels=None, scaling=None, keep=None, cal_rel_unc=0.0):
         try:
             from scipy.stats import lognorm
             sigma, loc, scale = lognorm.fit(d, floc=0)
-            d50_ln = np.exp(loc)
+            # floc=0 时拟合中位数 = scale；exp(loc) 恒为 1（loc 被固定）
+            d50_ln = float(scale)
             print(f"Log-normal fit: D50={d50_ln:.2f} um, sigma={sigma:.3f}")
         except Exception:
             pass

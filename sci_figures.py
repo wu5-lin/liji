@@ -155,7 +155,10 @@ def pub_histogram(ax, d, name=None, panel=None, color="#4C72B0",
         pdf = lognorm.pdf(x, sigma, loc, scale)
         ax.plot(x, pdf * (n.max() / pdf.max()), color="#C44E52", lw=1.4,
                 zorder=3)
-        fit_d50 = float(np.exp(loc))
+        # scipy lognorm 约定：floc=0 时拟合中位数 = scale（=exp(mu)）。
+        # 曾误用 exp(loc)——loc 被固定为 0，恒等于 1.00，四个面板显示
+        # 完全相同的 Fit D50（VLM 审稿发现的科学性错误）。
+        fit_d50 = float(scale)
     except Exception:
         fit_d50 = None
 
