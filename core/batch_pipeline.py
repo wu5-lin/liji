@@ -1,0 +1,152 @@
+"""文件夹批处理的公共计算与导出逻辑，不依赖 GUI 控件。"""
+from dataclasses import dataclass
+from math import isfinite
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import numpy as np
+
+import particle_analysis_cv as cv
+from batch_output import prepare_results_dir
+from provenance import build_meta
+from sci_figures import (annotate_overlay, make_combined_annotated,
+                         make_combined_histograms, make_summary_table)
+
+
+@dataclass(frozen=True)
+class BatchSettings:
+    """一张图的生效参数。手动剔除点使用 (row, col) 像素坐标。"""
+    scaling: float
+    min_d: float = 0.5
+    max_d: float = 20.0
+    offset: int = 0
+    invert: bool = False
+    adaptive: bool = False
+    watershed: bool = True
+    drop_border: bool = True
+    cal_rel_unc: float = 0.015
+    removed: tuple = ()
+
+    def __post_init__(self):
+        if not isfinite(self.scaling) or self.scaling <= 0:
+            raise ValueError("比例尺必须是大于 0 的有限数值")
+        if not (0 <= self.min_d <= self.max_d and self.max_d > 0 and isfinite(self.max_d)):
+            raise ValueError("请检查粒径范围，要求 0 ≤ 最小粒径 ≤ 最大粒径，且最大粒径为正的有限数值")
+        if not isfinite(self.cal_rel_unc) or self.cal_rel_unc < 0:
+            raise ValueError("标定相对不确定度必须是非负有限数值")
+
+    @property
+    def segmentation_key(self):
+        return self.offset, self.invert, self.adaptive, self.watershed
+
+    def segment(self, prep):
+        mask = cv.binary_mask(prep, offset=self.offset, invert=self.invert,
+                              use_adaptive=self.adaptive)
+        return cv.split_connected(mask, use_watershed=self.watershed,
+                                  fill_holes=not self.adaptive)
+
+    def measure(self, gray, labels):
+        # 在昂贵的形状测量前跳过过小颗粒，保留其余候选，供预览重复筛选。
+        df, _ = cv.analyze(gray, labels, self.scaling, self.min_d, float("inf"),
+                           drop_border=False, gray=gray)
+        return df
+
+    def select(self, candidates, labels):
+        df, keep = cv.filter_analyzed(candidates, labels, self.max_d,
+                                      drop_border=self.drop_border, min_d=self.min_d)
+        before = len(df)
+        df, keep = apply_point_removals(df, keep, self.removed)
+        return df, keep, before - len(df)
+
+
+def apply_point_removals(df, keep, pts):
+    """按质心位置剔除手动点击的颗粒（点击点落在质心附近，半径按粒径自适应）。
+    预览与导出共用同一匹配规则。"""
+    if not pts or len(df) == 0:
+        return df, keep
+    cy = df["centroid-0"].values
+    cx = df["centroid-1"].values
+    dpx = df["equivalent_diameter_area_px"].values.astype(float)
+    drop = np.zeros(len(df), dtype=bool)
+    r = np.maximum(10.0, 0.6 * dpx)
+    for ry, rx in pts:
+        dist = np.hypot(cy - ry, cx - rx)
+        hit = np.where(dist <= r)[0]
+        if len(hit):
+            drop[hit[np.argmin(dist[hit])]] = True  # 只剔除最近的一个
+    if drop.any():
+        keep = keep.copy()
+        keep[df["mask_index"].values[drop].astype(int)] = False
+        df = df[~drop].reset_index(drop=True)
+    return df, keep
+
+
+def _export_entry(staged, entry, settings, mode, log):
+    stem, rgb, source, panel = entry
+    gray = cv.to_grayscale(rgb)
+    labels = settings.segment(cv.preprocess(gray))
+    candidates = settings.measure(gray, labels)
+    df, keep, n_removed = settings.select(candidates, labels)
+    if df.empty:
+        if n_removed:
+            reason = "候选颗粒已全部手动剔除"
+        elif len(candidates):
+            reason = f"{len(candidates)} 个候选颗粒均被粒径上限或边缘规则过滤"
+        else:
+            reason = "没有满足最小粒径的颗粒，请检查反转、阈值偏移及比例尺"
+        log(f"[警告] {stem}: {reason}，跳过。")
+        return None
+
+    params = dict(mode=mode, offset=settings.offset, min_d_um=settings.min_d,
+                  max_d_um=settings.max_d, watershed=settings.watershed,
+                  invert=settings.invert, adaptive=settings.adaptive,
+                  drop_border=settings.drop_border, cal_rel_unc=settings.cal_rel_unc,
+                  entry=stem)
+    if panel is not None:
+        params["panel_index"] = panel
+    if mode == "batch_gui":
+        params["n_manual_removals"] = n_removed
+        if settings.removed:
+            params["removal_points_rc"] = settings.removed
+    meta = build_meta(image_path=source, scaling=settings.scaling, params=params)
+    ann = annotate_overlay(gray, labels, np.flatnonzero(keep) + 1)
+    cv.export_results(staged, stem, gray, labels, df, keep, meta=meta, ann=ann)
+    if mode == "batch_folder":
+        cv.print_stats(df, labels, settings.scaling, keep, cal_rel_unc=settings.cal_rel_unc)
+    return df["equivalent_diameter_area"].to_numpy(dtype=float), ann
+
+
+def run_batch(folder, jobs, *, mode, cols=2, single=False, progress=print, log=print):
+    """jobs 为 (图片条目, BatchSettings) 的序列。无有效颗粒时保留上次结果。"""
+    if cols < 1:
+        raise ValueError("组合图列数必须大于 0")
+    if single and len(jobs) != 1:
+        raise ValueError("单图导出只能指定一个对象")
+    datas, anns = [], []
+    with TemporaryDirectory(dir=folder, prefix=".liji-export-") as tmp:
+        staged = Path(tmp)
+        for i, (entry, settings) in enumerate(jobs, 1):
+            stem = entry[0]
+            progress(f"处理中 {i}/{len(jobs)}: {stem}")
+            try:
+                result = _export_entry(staged, entry, settings, mode, log)
+            except Exception as exc:
+                raise RuntimeError(f"{stem} 导出失败: {exc}") from exc
+            if result is None:
+                continue
+            d, ann = result
+            datas.append((stem, d))
+            if not single:
+                anns.append((stem, ann))
+
+        if not datas:
+            return 0
+        if not single:
+            summary = make_summary_table(datas, staged / "summary_stats.csv")
+            make_combined_histograms(datas, staged / "combined_figure.png", cols=cols)
+            make_combined_annotated(anns, staged / "combined_sem_figure.png", cols=cols)
+            log("\n========== 批量汇总 ==========\n" + summary.to_string(index=False))
+            log(f"平均 D50: {summary['D50 (um)'].mean():.3f} um")
+            log(f"平均 CV : {summary['CV (%)'].mean():.1f} %")
+        prepare_results_dir(folder, staged=staged, full_batch=not single)
+    return len(datas)

@@ -4,3 +4,7 @@
 # 源模块集中在 core/，synth_grain 在 tests/ 下由 pytest 自动加入
 testpaths = ["tests"]
 pythonpath = ["core"]
+filterwarnings = [
+    "ignore:.*deprecated.*:DeprecationWarning:matplotlib.*",
+    "ignore:.*deprecated.*:DeprecationWarning:pyparsing.*",
+]

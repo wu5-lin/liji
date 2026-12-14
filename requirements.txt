@@ -5,3 +5,5 @@ scikit-image==0.24.0
 opencv-python==4.10.0.84
 matplotlib==3.8.4
 Pillow==12.3.0
+# GUI（交互调参窗口 / 批处理界面，QtAgg 后端）
+PyQt6==6.11.0

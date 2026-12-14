@@ -14,7 +14,7 @@
 用法:
   交互：  python batch_analyze.py
   拖拽：  把文件夹拖到 批量分析.bat 上
-  命令：  python batch_analyze.py <文件夹> [--scaling 0.187] [--max-d 20] [--invert|--no-invert] [--no-watershed] [--cols 2]
+  命令：  python batch_analyze.py <文件夹> [--scaling 0.187] [--max-d 20] [--offset 0] [--invert] [--no-watershed] [--cols 2]
 """
 import argparse
 import json
@@ -27,7 +27,8 @@ from PIL import Image
 
 # 复用核心分析函数（不再强制 GUI 后端，可安全用于无头批处理）
 import particle_analysis_cv as cv
-import cv2
+from batch_output import RESULTS_NAME, prepare_results_dir  # 保留旧的模块入口
+from batch_pipeline import BatchSettings, run_batch
 
 CONFIG_PATH = Path(__file__).resolve().parent / "batch_config.json"
 
@@ -45,7 +46,8 @@ def fix_stdio():
 def load_config():
     if CONFIG_PATH.exists():
         try:
-            return json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            return cfg if isinstance(cfg, dict) else {}
         except Exception:
             return {}
     return {}
@@ -59,12 +61,20 @@ def save_config(cfg):
         pass
 
 
+def remember_inputs(scaling, max_d):
+    cfg = load_config()
+    cfg.update(scaling=scaling, max_d=max_d)
+    save_config(cfg)
+
+
 def get_inputs(args):
-    """统一的文件夹/比例尺/最大粒径输入与校验，供批处理与 GUI 共用。"""
+    """显式参数有误时立即报错，未填写的参数才交互询问。"""
     cfg = load_config()
 
     # ---- 文件夹 ----
     folder = args.folder
+    if folder and not Path(folder).is_dir():
+        raise ValueError(f"文件夹不存在: {folder}")
     if not folder:
         folder = input("请输入包含图片的文件夹路径（可拖入）：").strip().strip('"')
     while not folder or not Path(folder).is_dir():
@@ -94,11 +104,13 @@ def get_inputs(args):
             continue
         try:
             sc = cv.parse_scaling(scaling)
-        except Exception as e:
+        except argparse.ArgumentTypeError as e:
+            if args.scaling is not None:
+                raise ValueError(str(e)) from e
             print(f"无法解析比例尺：{e}，请重新输入（例如 0.187）。")
             scaling = input("比例尺（um/px）：").strip()
             continue
-        if sc <= 0 or sc > 5:
+        if sc > 5 and args.scaling is None:
             print(f"提醒：比例尺 {sc} um/px 偏大（SEM 颗粒通常 < 1 um/px）。"
                   "若确实如此，输入 y 继续；否则直接回车重新输入：", end="")
             ok = input().strip().lower()
@@ -110,54 +122,33 @@ def get_inputs(args):
 
     # ---- 最大粒径（仅用于过滤标尺/大块，与比例尺不同）----
     max_d = args.max_d
-    if not args.max_d:
+    if max_d is None:
         ans = input("最大粒径过滤 um（排除标尺/大块，默认 20，直接回车）：").strip()
         max_d = float(ans) if ans else 20.0
 
+    if not np.isfinite(max_d) or max_d <= 0:
+        raise ValueError("最大粒径必须是大于 0 的有限数值")
     return folder, scaling, max_d
 
 
-def main():
-    parser = argparse.ArgumentParser(description="批量粒径分析（统一条件）")
-    parser.add_argument("folder", nargs="?", default=None, help="图片文件夹")
-    parser.add_argument("--scaling", default=None, help="统一比例尺 um/px（如 0.187 / 20μm）")
-    parser.add_argument("--max-d", type=float, default=None, help="最大粒径 um（过滤标尺大块）")
-    parser.add_argument("--min-d", type=float, default=0.5, help="最小粒径 um（默认 0.5）")
-    parser.add_argument("--invert", action="store_true", help="强制反转（暗颗粒）")
-    parser.add_argument("--no-invert", action="store_true", help="强制不反转")
-    parser.add_argument("--no-watershed", action="store_true", help="关闭分水岭（保留 <1um）")
-    parser.add_argument("--keep-border", action="store_true",
-                        help="保留接触边缘的颗粒（默认剔除，截断颗粒面积不准）")
-    parser.add_argument("--cols", type=int, default=2, help="组合图列数")
-    parser.add_argument("--cal-unc", type=float, default=1.5,
-                        help="标定相对不确定度 %%（默认 1.5；0 = 不报告合成不确定度）")
-    args = parser.parse_args()
-
-    cfg = load_config()
-
-    folder, scaling, max_d = get_inputs(args)
-
-    # ---- 前景类型（电镜晶粒一般为亮色，默认不反转；暗颗粒图加 --invert）----
-    invert = bool(args.invert)
-
-    use_ws = not args.no_watershed
-
-    # ---- 收集图片（组合电镜图自动切分为子图）----
-    exts = ("*.png", "*.jpg", "*.jpeg", "*.tif", "*.tiff", "*.bmp")
-    seen = set()
-    files = []
-    for ext in exts:
-        for f in folder.glob(ext):
-            if f not in seen:
-                seen.add(f)
-                files.append(f)
-    files.sort(key=lambda x: x.name)
-    if not files:
-        print("该文件夹下未找到图片文件，已退出。")
-        sys.exit(1)
-
+def collect_entries(folder):
+    """按文件名扫描并切分组合图，提前检查跨格式、子图和精修文件名冲突。"""
     from sci_figures import split_composite
-    entries = []  # (stem, rgb, 源图路径, panel序号或None)
+    exts = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp"}
+    files = sorted((f for f in Path(folder).iterdir()
+                    if f.suffix.lower() in exts and f.is_file()), key=lambda f: f.name)
+    entries = []
+    seen = {}
+
+    def add(stem, pixels, src, panel=None):
+        key = stem.casefold()
+        if key.endswith("_refined"):
+            raise ValueError(f"{src.name} 使用了精修结果保留后缀 _refined，请先重命名")
+        if key in seen:
+            raise ValueError(f"输出重名: {seen[key]} 和 {src.name} 都将写入 {stem}.csv，请先重命名")
+        seen[key] = src.name
+        entries.append((stem, pixels, src, panel))
+
     for f in files:
         with Image.open(f) as im:
             rgb = np.array(im.convert("RGB"))
@@ -165,126 +156,53 @@ def main():
         if len(panels) > 1:
             print(f"组合图 {f.name}: 检测到 {len(panels)} 个子图，自动切分。")
             for i, (r0, r1, c0, c1) in enumerate(panels):
-                entries.append((f"{f.stem}_p{i + 1}",
-                                rgb[r0:r1, c0:c1].copy(), f, i + 1))
+                add(f"{f.stem}_p{i + 1}", rgb[r0:r1, c0:c1].copy(), f, i + 1)
         else:
-            entries.append((f.stem, rgb, f, None))
-    print(f"\n共 {len(entries)} 个分析对象（统一条件处理）：")
-    print(f"  比例尺 = {scaling} um/px   最大粒径 = {max_d} um   "
-          f"分水岭 = {'开' if use_ws else '关'}   最小粒径 = {args.min_d} um")
-
-    results_dir = folder / "NP-SAM_results"
-    results_dir.mkdir(parents=True, exist_ok=True)
-    # 只清理本工具已知产物，避免误删用户放在该目录里的其他文件
-    import shutil
-    for name in ("data", "original", "overlay", "histogram"):
-        shutil.rmtree(results_dir / name, ignore_errors=True)
-    for name in ("summary_stats.csv",
-                 "combined_figure.png", "combined_figure.pdf",
-                 "combined_sem_figure.png", "combined_sem_figure.pdf",
-                 "combined_sem_figure.tiff"):
-        try:
-            (results_dir / name).unlink()
-        except FileNotFoundError:
-            pass
-        except OSError:
-            pass
+            add(f.stem, rgb, f)
+    return entries
 
 
-    datas = []  # (stem, 粒径数组) 供组合图
-    anns = []   # (stem, 标注图 RGB) 供组合电镜图
-    for stem, rgb, src_path, panel_idx in entries:
-        print(f"\n------------------------------------------")
-        print(f"处理: {stem}")
-        try:
-            gray = cv.to_grayscale(rgb)
-            prep = cv.preprocess(gray)
+def main():
+    fix_stdio()
+    parser = argparse.ArgumentParser(description="批量粒径分析（统一条件）")
+    parser.add_argument("folder", nargs="?", default=None, help="图片文件夹")
+    parser.add_argument("--scaling", default=None, help="统一比例尺 um/px（如 0.187 / 20μm）")
+    parser.add_argument("--max-d", type=float, default=None, help="最大粒径 um（过滤标尺大块）")
+    parser.add_argument("--min-d", type=float, default=0.5, help="最小粒径 um（默认 0.5）")
+    parser.add_argument("--offset", type=int, default=0,
+                        help="阈值偏移（Otsu 基础上微调，默认 0；颗粒偏暗时调负、偏亮时调正）")
+    parser.add_argument("--invert", action="store_true", help="强制反转（暗颗粒）")
+    parser.add_argument("--adaptive", action="store_true", help="使用自适应阈值（光照不均）")
+    parser.add_argument("--no-watershed", action="store_true", help="关闭分水岭（保留 <1um）")
+    parser.add_argument("--keep-border", action="store_true",
+                        help="保留接触边缘的颗粒（默认剔除，截断颗粒面积不准）")
+    parser.add_argument("--cols", type=int, default=2, help="组合图列数")
+    parser.add_argument("--cal-unc", type=float, default=1.5,
+                        help="标定相对不确定度 %%（默认 1.5；0 = 不报告合成不确定度）")
+    args = parser.parse_args()
+    try:
+        folder, scaling, max_d = get_inputs(args)
+        settings = BatchSettings(
+            scaling, min_d=args.min_d, max_d=max_d, offset=args.offset,
+            invert=args.invert, adaptive=args.adaptive, watershed=not args.no_watershed,
+            drop_border=not args.keep_border, cal_rel_unc=args.cal_unc / 100.0)
+        entries = collect_entries(folder)
+    except (ValueError, OSError) as exc:
+        parser.error(str(exc))
+    if not entries:
+        parser.exit(1, "该文件夹下未找到图片文件。\n")
+    print(f"共 {len(entries)} 个分析对象，比例尺 = {scaling} um/px，"
+          f"粒径范围 = {args.min_d}–{max_d} um，分水岭 = {'开' if settings.watershed else '关'}")
+    try:
+        count = run_batch(folder, [(entry, settings) for entry in entries],
+                          mode="batch_folder", cols=args.cols)
+    except Exception as exc:
+        parser.exit(1, f"批量导出失败: {exc}\n")
+    if not count:
+        parser.exit(1, "没有成功处理的图片，原有结果未变。\n")
 
-            mask = cv.binary_mask(prep, invert=invert)
-            labels = cv.split_connected(mask, use_watershed=use_ws,
-                                        fill_holes=True)
-            # 单次 regionprops：先取全部候选（不设上限、不剔边缘），再本地按
-            # max_d 与边缘规则过滤，避免为诊断再跑一遍昂贵的轮廓/凸包计算
-            df_all, _ = cv.analyze(labels, labels, scaling, args.min_d, 1e9,
-                                   drop_border=False, gray=gray)
-            sel = df_all["equivalent_diameter_area"] <= max_d
-            if not args.keep_border and len(df_all):
-                sel &= ~df_all["touches_border"].astype(bool)
-            df = df_all[sel].reset_index(drop=True)
-            keep = np.zeros(int(labels.max()), dtype=bool)
-            if len(df):
-                keep[df["mask_index"].to_numpy()] = True
-            if len(df) == 0:
-                if len(df_all) > 0:
-                    print(f"  [警告] 分割出 {len(df_all)} 个颗粒，但全部超过最大粒径 "
-                          f"{max_d} um 被过滤。")
-                    print(f"        当前比例尺 = {scaling} um/px，若此值偏大（如误把最大粒径 "
-                          f"20 当成了比例尺），颗粒换算后会全部超限。请检查比例尺。")
-                else:
-                    print("  [警告] 未识别到颗粒。若是暗色颗粒图请加 --invert，"
-                          "或调整 --offset 阈值偏移。跳过。")
-                continue
-            # 导出单图结果（原始图/标注图/CSV/npz/直方图含拟合曲线），CSV 带溯源头部
-            from provenance import build_meta
-            extra = {"entry": stem}
-            if panel_idx is not None:
-                extra["panel_index"] = panel_idx
-            meta = build_meta(image_path=src_path, scaling=scaling, params={
-                "mode": "batch_folder",
-                "min_d_um": args.min_d,
-                "max_d_um": max_d,
-                "watershed": use_ws,
-                "invert": invert,
-                "drop_border": not args.keep_border,
-                "cal_rel_unc": args.cal_unc / 100.0,
-            }, extra=extra)
-            cv.export_results(results_dir, stem, gray, labels, df, keep, meta=meta)
-            cv.print_stats(df, labels, scaling, keep,
-                           cal_rel_unc=args.cal_unc / 100.0)
-
-            d = df["equivalent_diameter_area"].values.astype(float)
-            datas.append((stem, d))
-            try:
-                from sci_figures import annotate_overlay
-                keep_ids = (np.where(keep)[0] + 1).astype(int)
-                anns.append((stem, annotate_overlay(gray, labels, keep_ids)))
-            except Exception:
-                pass
-        except Exception as e:
-            print(f"  [错误] 处理失败: {e}")
-
-    # ---- 汇总表 + SCI 组合图 ----
-    if datas:
-        from sci_figures import (make_summary_table, make_combined_histograms,
-                                 make_combined_annotated)
-        sumdf = make_summary_table(datas, results_dir / "summary_stats.csv")
-        print("\n========== 批量汇总 ==========")
-        print(sumdf.to_string(index=False))
-        print(f"\n平均 D50: {sumdf['D50 (um)'].mean():.3f} um")
-        print(f"平均 CV : {sumdf['CV (%)'].mean():.1f} %")
-        try:
-            p1 = make_combined_histograms(datas, results_dir / "combined_figure.png",
-                                          cols=args.cols)
-            print(f"组合直方图: {p1}")
-        except Exception as e:
-            print(f"[警告] 组合直方图生成失败: {e}")
-        if anns:
-            try:
-                p2 = make_combined_annotated(anns, results_dir / "combined_sem_figure.png",
-                                             cols=args.cols)
-                print(f"组合标注电镜图: {p2}")
-            except Exception as e:
-                print(f"[警告] 组合标注图生成失败: {e}")
-    else:
-        print("没有成功处理的图片。")
-
-    # ---- 记住比例尺（同一标识尺，下次直接沿用；仅在有成功时才保存）----
-    if datas:
-        cfg["scaling"] = scaling
-        cfg["max_d"] = max_d
-        save_config(cfg)
-
-    print(f"\n全部完成。结果在: {results_dir}")
+    remember_inputs(scaling, max_d)
+    print(f"\n已处理 {count}/{len(entries)} 个对象。结果在: {folder / RESULTS_NAME}")
     print("  - original/   : 原始图")
     print("  - overlay/    : 标注图（彩色轮廓）")
     print("  - histogram/  : SCI 风格单图直方图（含拟合）")
@@ -295,5 +213,4 @@ def main():
 
 
 if __name__ == "__main__":
-    fix_stdio()
     main()

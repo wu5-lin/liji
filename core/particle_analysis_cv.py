@@ -21,8 +21,6 @@ import sys
 from pathlib import Path
 
 import cv2
-import matplotlib.pyplot as plt
-from matplotlib.widgets import Slider, CheckButtons
 import numpy as np
 import pandas as pd
 from PIL import Image
@@ -30,8 +28,7 @@ from scipy import ndimage as ndi
 from skimage.feature import peak_local_max
 from skimage.measure import label, regionprops
 
-plt.rcParams["font.sans-serif"] = ["SimHei", "Microsoft YaHei", "Arial"]
-plt.rcParams["axes.unicode_minus"] = False
+from result_masks import load_masks_npz  # 兼容原有导入路径
 
 # 分割/过滤常量（集中定义，避免魔法数字散落各处）
 SPLIT_MIN_AREA_PX = 800       # 仅对面积大于此值的连通域尝试分水岭
@@ -62,9 +59,12 @@ def parse_length_um(value):
 def parse_scaling(value):
     """argparse 类型：解析比例尺，支持 '0.187'、'20μm'、'50 nm' 等格式，统一为 um/px"""
     try:
-        return parse_length_um(value)
+        scaling = parse_length_um(value)
     except ValueError:
-        raise argparse.ArgumentTypeError(f"无效的比例尺: '{value}'")
+        raise argparse.ArgumentTypeError(f"无效的比例尺: '{value}'") from None
+    if not np.isfinite(scaling) or scaling <= 0:
+        raise argparse.ArgumentTypeError("比例尺必须是大于 0 的有限数值")
+    return scaling
 
 
 def to_grayscale(img):
@@ -165,24 +165,23 @@ def split_connected(mask, use_watershed=True, split_min_area=SPLIT_MIN_AREA_PX,
     out = np.zeros_like(labels, dtype=np.int32)
     next_label = 1
 
-    def copy_region(i, y0, y1, x0, x1):
-        nonlocal next_label
-        out[y0:y1, x0:x1][labels[y0:y1, x0:x1] == i] = next_label
-        next_label += 1
-
     for i, sl in enumerate(slices, start=1):
         if sl is None:
             continue
         area_i = int(areas[i])
-        y0, y1 = sl[0].start, sl[0].stop
-        x0, x1 = sl[1].start, sl[1].stop
-        sub = (labels[y0:y1, x0:x1] == i).astype(np.uint8)
+        region = labels[sl] == i
+        target = out[sl]
 
-        # 小区域或太细长（距离峰值 < 4px）的区域直接保留，不做分水岭
+        # 小区域一定不拆分，跳过距离变换。
+        if area_i <= split_min_area:
+            target[region] = next_label
+            next_label += 1
+            continue
+        sub = region.astype(np.uint8)
         dist = cv2.distanceTransform(sub, cv2.DIST_L2, 5)
-        dmax = float(dist.max())
-        if area_i <= split_min_area or dmax < 4.0:
-            copy_region(i, y0, y1, x0, x1)
+        if dist.max() < 4.0:
+            target[region] = next_label
+            next_label += 1
             continue
 
         r_eq = (area_i / np.pi) ** 0.5  # 等效半径
@@ -205,7 +204,8 @@ def split_connected(mask, use_watershed=True, split_min_area=SPLIT_MIN_AREA_PX,
             peaks[coords[:, 0], coords[:, 1]] = 1
         n_seed, markers = cv2.connectedComponents(peaks)
         if n_seed <= 2:  # 只有背景+1个种子 → 无法拆分，原样保留
-            copy_region(i, y0, y1, x0, x1)
+            target[region] = next_label
+            next_label += 1
             continue
 
         # connectedComponents 已给出正确的种子图「0=未知 / 1..k=距离峰种子」。
@@ -219,9 +219,10 @@ def split_connected(mask, use_watershed=True, split_min_area=SPLIT_MIN_AREA_PX,
         # -1 是分水岭脊线；必须用 4 连通计数，8 连通会把窄脊线对角“漏接”
         # 而把相邻两个盆地并回同一个连通域。
         sub_labels = label(ws > 0, connectivity=1)
-        for sl_i in range(1, sub_labels.max() + 1):
-            out[y0:y1, x0:x1][sub_labels == sl_i] = next_label
-            next_label += 1
+        # 子标签从 1 连续编号，只写非零像素，以保留包围框内的其他连通域。
+        inside = sub_labels > 0
+        target[inside] = sub_labels[inside] + (next_label - 1)
+        next_label += int(sub_labels.max())
     return out
 
 
@@ -294,29 +295,28 @@ def analyze(mask, labels, scaling, min_d, max_d, drop_border=True, gray=None):
     return pd.DataFrame(rows), keep
 
 
-def load_masks_npz(npz_path):
-    """读取结果掩膜，返回 (N, H, W) 布尔栈（NP-SAM 惯例，refine/visualize 按此迭代）。
-    兼容两种存储：新版 'labels'+'keep_ids'（体积小约50倍）与旧版密集 'array'。"""
-    data = np.load(str(npz_path))
-    files = getattr(data, "files", [])
-    if "array" in files:
-        arr = data["array"]
-        # 旧格式若为 (H, W, N)（N 远小于 H/W），转为 (N, H, W)
-        if arr.ndim == 3 and arr.shape[-1] < max(arr.shape[0], arr.shape[1]):
-            arr = np.moveaxis(arr, -1, 0)
-        return arr
-    lab = data["labels"]
-    ids = data["keep_ids"]
-    if len(ids) == 0:
-        return np.zeros((0,) + lab.shape, dtype=bool)
-    return np.stack([lab == int(i) for i in ids], axis=0)
+def filter_analyzed(df_all, labels, max_d, drop_border=True, min_d=0.0):
+    """对已测量的候选颗粒按粒径上下限与边缘规则过滤。
+
+    返回 (df, keep)，供批处理 CLI 与 GUI 共用，避免重复 regionprops。"""
+    keep = np.zeros(int(labels.max()), dtype=bool)
+    if len(df_all) == 0:
+        return df_all.copy(), keep
+    sel = df_all["equivalent_diameter_area"].between(min_d, max_d)
+    if drop_border:
+        sel &= ~df_all["touches_border"].astype(bool)
+    df = df_all[sel].reset_index(drop=True)
+    if len(df):
+        keep[df["mask_index"].to_numpy()] = True
+    return df, keep
 
 
-def export_results(out_dir, stem, gray, labels, df, keep, meta=None):
+def export_results(out_dir, stem, gray, labels, df, keep, meta=None, ann=None):
     """导出结果（分文件夹存放，整洁不混乱）：
       data/{stem}.csv|.npz  original/{stem}.png  overlay/{stem}.png  histogram/{stem}.png
     CSV 头部嵌入溯源元数据（# 注释行：git commit/原图 SHA-1/标定/分割参数），
-    见 provenance.py；全部图像使用 Agg 离屏渲染（无 pyplot，可在后台线程安全调用）。"""
+    见 provenance.py；全部图像使用 Agg 离屏渲染（无 pyplot，可在后台线程安全调用）。
+    可选传入已生成的标注图 ann（RGB uint8）以避免与组合图重复计算。"""
     from matplotlib.figure import Figure
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from provenance import write_csv_with_meta
@@ -333,27 +333,26 @@ def export_results(out_dir, stem, gray, labels, df, keep, meta=None):
     csv_path = d_data / f"{stem}.csv"
     write_csv_with_meta(df, csv_path, meta or {"image_stem": stem})
 
-    # npz：只存标签图+保留的标签 id（读取时用 load_masks_npz 还原掩膜栈）
+    # npz：只存标签图+保留的标签 id（读取时用 load_masks_npz 还原掩膜栈）。
+    # 标签图大片同值、压缩率极高（实测约 40 倍），必须用 savez_compressed。
     keep_ids = (np.where(keep)[0] + 1).astype(np.int32)
-    np.savez(d_data / f"{stem}.npz", labels=labels.astype(np.int32),
-             keep_ids=keep_ids)
+    np.savez_compressed(d_data / f"{stem}.npz", labels=labels.astype(np.int32),
+                        keep_ids=keep_ids)
 
     # 原始图（灰度）+ 轮廓标注图（SCI 风格，不遮挡组织）
     # 注意：cv2.imwrite 不支持中文路径，须用 imencode+tofile
     def _imwrite(path, img_bgr_or_gray):
         ok, buf = cv2.imencode(path.suffix, img_bgr_or_gray)
-        if ok:
-            buf.tofile(str(path))
-        return ok
+        if not ok:
+            raise OSError(f"图片编码失败: {path}")
+        buf.tofile(str(path))
 
     _imwrite(d_orig / f"{stem}.png", gray)
     overlay_path = d_over / f"{stem}.png"
-    try:
+    if ann is None:
         from sci_figures import annotate_overlay
         ann = annotate_overlay(gray, labels, keep_ids)
-        _imwrite(overlay_path, cv2.cvtColor(ann, cv2.COLOR_RGB2BGR))
-    except Exception as e:
-        print(f"[警告] 标注图生成失败: {e}")
+    _imwrite(overlay_path, cv2.cvtColor(ann, cv2.COLOR_RGB2BGR))
 
     # 直方图（SCI 出版风格：英文、统计框、log-normal 拟合；Agg 离屏渲染）
     # 单栏 89mm 精确宽度 + 600dpi PNG + 矢量 PDF（字体嵌入）
@@ -511,6 +510,11 @@ def print_stats(df, labels=None, scaling=None, keep=None, cal_rel_unc=0.0):
 
 def interactive(gray, scaling, out_dir, stem, image_path=None, cal_rel_unc=0.0):
     """交互式调参窗口"""
+    import matplotlib.pyplot as plt
+    from matplotlib.widgets import Slider, CheckButtons
+    from sci_figures import setup_cjk_font
+
+    setup_cjk_font()
     plt.switch_backend("QtAgg")  # 仅在需要交互窗口时才启用 GUI 后端
     h, w = gray.shape
     prep = preprocess(gray)
@@ -663,7 +667,6 @@ def main():
     parser.add_argument("--offset", type=int, default=0, help="阈值偏移（batch 模式）")
     parser.add_argument("--adaptive", action="store_true", help="自适应阈值（batch 模式）")
     parser.add_argument("--invert", action="store_true", help="强制反转前景（batch 模式）")
-    parser.add_argument("--no-invert", action="store_true", help="强制不反转前景（关闭自动检测）")
     parser.add_argument("--no-watershed", action="store_true", help="关闭分水岭（batch 模式）")
     parser.add_argument("--keep-border", action="store_true",
                         help="保留接触图像边缘的颗粒（默认剔除，截断颗粒面积不准）")

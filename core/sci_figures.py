@@ -20,6 +20,18 @@ from scipy.stats import lognorm
 # 面板标号字母表（组合图 (a)(b)(c)… 共用）
 PANEL_LETTERS = "abcdefghijklmnopqrstuvwxyz"
 
+
+def _panel_label(i):
+    """0-based 面板编号 → '(a)'..'(z)'，超过 26 个自动续接 '(aa)'..'(zz)'。"""
+    s = ""
+    n = int(i)
+    while True:
+        s = PANEL_LETTERS[n % 26] + s
+        n = n // 26 - 1
+        if n < 0:
+            break
+    return f"({s})"
+
 # 期刊印刷栏宽（Nature/Elsevier/ACS 通行标准）
 MM = 1.0 / 25.4                 # mm → inch
 SINGLE_COL_IN = 89 * MM         # 单栏 89 mm ≈ 3.50 in
@@ -258,10 +270,9 @@ def make_combined_histograms(datas, out_path, cols=2, xlim=None):
     w_in = _col_width_in(cols)
     h_in = w_in / cols * 0.83 * rows   # 子图保持 3.6:3.0 宽高比
     fig = _agg_figure((w_in, h_in))
-    letters = PANEL_LETTERS
     for i, (name, d) in enumerate(datas):
         ax = fig.add_subplot(rows, cols, i + 1)
-        pub_histogram(ax, d, panel=f"({letters[i]})",
+        pub_histogram(ax, d, panel=_panel_label(i),
                       show_xlabel=(i // cols == rows - 1),
                       show_ylabel=(i % cols == 0), xlim=xlim)
     fig.tight_layout(pad=0.5, w_pad=1.2, h_pad=1.2)
@@ -275,14 +286,13 @@ def annotate_overlay(gray, labels, keep_ids, seed=42, thickness=3):
     rng = np.random.RandomState(seed)
     ids = np.asarray(keep_ids, dtype=int)
     n_lbl = int(labels.max()) + 1
-    lut = rng.rand(n_lbl, 3)
     keep_mask = np.zeros(n_lbl, dtype=bool)
     keep_mask[ids] = True
     keep_img = keep_mask[labels]
 
-    base = np.repeat(gray[:, :, None], 3, axis=2).astype(np.float32)
+    base = cv2.cvtColor(gray, cv2.COLOR_GRAY2RGB)
     if len(ids) == 0:
-        return base.astype(np.uint8)
+        return base
 
     # 高饱和高亮颜色（HSV 随机色相, S=V=1）, 比灰度背景醒目得多
     hues = rng.rand(n_lbl) * 360.0
@@ -290,7 +300,7 @@ def annotate_overlay(gray, labels, keep_ids, seed=42, thickness=3):
     hsv[:, 0] = (hues / 360.0 * 179).astype(np.uint8)
     hsv[:, 1] = 255
     hsv[:, 2] = 255
-    lut_vivid = cv2.cvtColor(hsv.reshape(1, -1, 3), cv2.COLOR_HSV2RGB)[0] / 255.0
+    lut_vivid = cv2.cvtColor(hsv.reshape(1, -1, 3), cv2.COLOR_HSV2RGB)[0]
 
     # 边界像素: 与相邻像素标签不同, 且属于保留颗粒
     b = np.zeros((h, w), dtype=bool)
@@ -302,8 +312,8 @@ def annotate_overlay(gray, labels, keep_ids, seed=42, thickness=3):
         kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE,
                                            (2 * k + 1, 2 * k + 1))
         b = cv2.dilate(b.astype(np.uint8), kernel).astype(bool) & keep_img
-    base[b] = lut_vivid[labels[b]] * 255.0
-    return base.astype(np.uint8)
+    base[b] = lut_vivid[labels[b]]
+    return base
 
 
 def make_combined_annotated(items, out_path, cols=2):
@@ -322,11 +332,10 @@ def make_combined_annotated(items, out_path, cols=2):
     w_in = _col_width_in(cols)
     h_in = w_in / cols * rows          # 正方形子图
     fig = _agg_figure((w_in, h_in))
-    letters = PANEL_LETTERS
     for i, (name, img) in enumerate(items):
         ax = fig.add_subplot(rows, cols, i + 1)
         ax.imshow(img, cmap="gray", interpolation="nearest")
-        ax.text(0.03, 0.97, f"({letters[i]})", transform=ax.transAxes,
+        ax.text(0.03, 0.97, _panel_label(i), transform=ax.transAxes,
                 ha="left", va="top", fontsize=8, fontweight="bold",
                 color="white",
                 path_effects=[matplotlib.patheffects.withStroke(
@@ -395,3 +404,25 @@ def make_summary_table(datas, out_path):
     df = pd.DataFrame(rows)
     df.to_csv(out_path, index=False, encoding="utf-8-sig")
     return df
+
+
+def save_report_plots(gray, labels, keep_ids, d, overlay_path, hist_path):
+    """生成单图轮廓标注图与 SCI 风格粒径直方图（供 refine / visualize 共用）。"""
+    ann = annotate_overlay(gray, labels, keep_ids)
+    ok, buf = cv2.imencode(Path(overlay_path).suffix,
+                           cv2.cvtColor(ann, cv2.COLOR_RGB2BGR))
+    if ok:
+        buf.tofile(str(overlay_path))
+
+    setup_pub_style()
+    fig = _agg_figure((SINGLE_COL_IN, SINGLE_COL_IN * 0.81))
+    ax = fig.add_subplot(111)
+    d = np.asarray(d, dtype=float)
+    d = d[np.isfinite(d)]
+    if len(d) > 0:
+        pub_histogram(ax, d)
+    else:
+        ax.set_xlabel("Equivalent diameter ($\\mu$m)")
+        ax.set_ylabel("Number of particles")
+    fig.tight_layout(pad=0.5)
+    _save_pub(fig, hist_path, also_pdf=False)

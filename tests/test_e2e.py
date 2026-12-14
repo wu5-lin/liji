@@ -13,6 +13,7 @@ from PIL import Image
 
 import batch_analyze as ba
 import figure_panels as fp
+import particle_analysis_cv as cv
 from provenance import read_result_csv
 
 BG = 60       # 背景灰度（< dark_thr=60 不会被当成黑色分隔沟道）
@@ -50,7 +51,7 @@ def test_batch_analyze_end_to_end(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(ba, "CONFIG_PATH", tmp_path / "cfg.json")
     monkeypatch.setattr(sys, "argv", [
         "batch_analyze.py", str(folder),
-        "--scaling", "0.1", "--max-d", "20",
+        "--scaling", "0.1", "--max-d", "20", "--offset", "0",
     ])
     ba.main()  # 不应抛异常
 
@@ -78,6 +79,9 @@ def test_batch_analyze_end_to_end(tmp_path, monkeypatch, capsys):
         df = read_result_csv(csv_path)
         assert len(df) >= 6
         assert df["equivalent_diameter_area"].between(1.0, 8.0).all()
+        # 压缩存储的紧凑 NPZ 能还原出与 CSV 行数一致的掩膜栈
+        masks = cv.load_masks_npz(out / "data" / f"{stem}.npz")
+        assert masks.shape[0] == len(df)
     # 记住的配置写到 tmp（不污染真实 batch_config.json）
     assert (tmp_path / "cfg.json").is_file()
 
