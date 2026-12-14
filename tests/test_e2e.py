@@ -93,9 +93,9 @@ def test_batch_analyze_cleans_only_known_artifacts(tmp_path, monkeypatch):
     _make_single_image(folder / "a.png", seed=7)
     out = folder / "NP-SAM_results"
     (out / "data").mkdir(parents=True)
-    (out / "data" / "stale.csv").write_text("x")
+    (out / "data" / "stale.csv").write_text("x", encoding="utf-8")
     keep_me = out / "my_notes.txt"
-    keep_me.write_text("用户自己的文件")
+    keep_me.write_text("用户自己的文件", encoding="utf-8")
 
     monkeypatch.setattr(ba, "CONFIG_PATH", tmp_path / "cfg.json")
     monkeypatch.setattr(sys, "argv", [
@@ -105,7 +105,7 @@ def test_batch_analyze_cleans_only_known_artifacts(tmp_path, monkeypatch):
     ba.main()
 
     assert not (out / "data" / "stale.csv").is_file()  # 旧产物被清
-    assert keep_me.is_file()                           # 用户文件保留
+    assert keep_me.read_text(encoding="utf-8") == "用户自己的文件"
 
 
 # ==========================================================================
