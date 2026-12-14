@@ -173,7 +173,7 @@ def test_load_masks_npz_new_format(tmp_path):
     lab[5:15, 5:15] = 1
     lab[20:30, 20:30] = 2
     p = tmp_path / "m.npz"
-    np.savez(p, labels=lab, keep_ids=np.array([1, 2], np.int32))
+    np.savez_compressed(p, labels=lab, keep_ids=np.array([1, 2], np.int32))
     masks = cv.load_masks_npz(p)
     assert masks.shape == (2, 40, 40)
     assert np.array_equal(masks[0], lab == 1)
@@ -193,3 +193,68 @@ def test_analyze_drop_border():
     assert len(df_keep) == 1
     assert int(df_keep["mask_index"].iloc[0]) == 0
     assert bool(keep[0]) and not bool(keep[1])
+
+
+def test_filter_analyzed_max_d_and_border():
+    """filter_analyzed 应同时支持粒径上限与边缘过滤，并准确生成 keep 掩膜。"""
+    labels = np.zeros((80, 80), np.int32)
+    labels[10:16, 10:16] = 1   # 内部小颗粒 (d ≈ 6.77)
+    labels[30:55, 30:55] = 2   # 内部大颗粒 (d ≈ 28.2)
+    labels[0:6, 0:6] = 3       # 边缘小颗粒
+    df_all, _ = cv.analyze(labels, labels, 1.0, 0.0, 1e9, drop_border=False)
+    df, keep = cv.filter_analyzed(df_all, labels, max_d=15.0, drop_border=True)
+    assert len(df) == 1
+    assert int(df["mask_index"].iloc[0]) == 0
+    assert keep.tolist() == [True, False, False]
+
+
+def test_panel_label_beyond_26():
+    """面板标号超过 26 个时应续接 (aa)(ab)… 而不抛出 IndexError。"""
+    from sci_figures import _panel_label
+    assert _panel_label(0) == "(a)"
+    assert _panel_label(25) == "(z)"
+    assert _panel_label(26) == "(aa)"
+    assert _panel_label(27) == "(ab)"
+    assert _panel_label(51) == "(az)"
+    assert _panel_label(52) == "(ba)"
+
+
+def test_astm_grain_size_basic():
+    """ASTM E112 晶粒度对空图返回 None，对规则晶粒场返回有限正值。"""
+    empty = cv.astm_grain_size(np.zeros((40, 40), np.int32), scaling=0.2)
+    assert empty["n_grains"] == 0 and empty["G_area"] is None
+
+    lab = np.zeros((100, 100), np.int32)
+    idx = 1
+    for r in range(5, 90, 20):
+        for c in range(5, 90, 20):
+            lab[r:r + 14, c:c + 14] = idx
+            idx += 1
+    g = cv.astm_grain_size(lab, scaling=0.5)
+    assert g["n_grains"] == idx - 1
+    assert g["N_A"] > 0 and np.isfinite(g["G_area"])
+    assert g["mean_intercept_um"] > 0 and np.isfinite(g["G_intercept"])
+
+
+def test_collect_entries_and_prepare_results_dir(tmp_path):
+    """collect_entries 与 prepare_results_dir 应扫描图片并只清理已知产物。"""
+    from PIL import Image
+    import batch_analyze as ba
+
+    img = np.full((60, 60, 3), 120, dtype=np.uint8)
+    Image.fromarray(img).save(tmp_path / "sample.png")
+    entries = ba.collect_entries(tmp_path)
+    assert len(entries) == 1 and entries[0][0] == "sample"
+
+    rdir = tmp_path / "NP-SAM_results"
+    (rdir / "data").mkdir(parents=True)
+    (rdir / "data" / "old.csv").write_text("x", encoding="utf-8")
+    (rdir / "summary_stats.csv").write_text("x", encoding="utf-8")
+    user_note = rdir / "my_notes.txt"
+    user_note.write_text("keep me", encoding="utf-8")
+
+    out = ba.prepare_results_dir(tmp_path)
+    assert out == rdir
+    assert not (rdir / "data").exists()
+    assert not (rdir / "summary_stats.csv").exists()
+    assert user_note.exists() and user_note.read_text(encoding="utf-8") == "keep me"

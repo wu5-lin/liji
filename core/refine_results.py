@@ -15,11 +15,58 @@ from matplotlib.widgets import RectangleSelector
 import numpy as np
 
 from PIL import Image
-from provenance import read_result_csv
-from particle_analysis_cv import load_masks_npz
-from sci_figures import setup_cjk_font, compute_stats
+from provenance import build_meta, read_result_csv, write_csv_with_meta
+from particle_analysis_cv import print_stats
+from result_masks import load_particle_map
+from sci_figures import setup_cjk_font, save_report_plots
 
 setup_cjk_font()
+
+
+def load_index_map(npz_path, **kwargs):
+    """返回二维索引图和颗粒数，保留原有精修入口。"""
+    idx_map, rows = load_particle_map(npz_path, **kwargs)
+    return idx_map, len(rows)
+
+
+def save_refined_results(results_dir, stem, img_shape, df, masks, keep_idx,
+                         image_path=None, n_removed=0):
+    """保存精修结果：紧凑 NPZ（labels+keep_ids）+ 带溯源头部的 CSV。
+
+    masks 支持 2D 索引图（1..N）或 3D 布尔栈（N, H, W）。
+    保留颗粒沿用原标签 id（mask_index+1），使 refined CSV 的 mask_index
+    与 refined NPZ 的 labels 仍一一对应，可继续用 load_masks_npz 读取。"""
+    h, w = img_shape
+    orig_ids = (df["mask_index"].to_numpy() + 1).astype(np.int32)
+    kept_ids = orig_ids[keep_idx]
+    if np.ndim(masks) == 2:
+        lut = np.zeros(len(df) + 1, dtype=np.int32)
+        if len(keep_idx):
+            lut[np.asarray(keep_idx, dtype=np.int32) + 1] = kept_ids
+        labels = lut[masks]
+    else:
+        labels = np.zeros((h, w), dtype=np.int32)
+        for i, lbl in zip(keep_idx, kept_ids):
+            labels[masks[i]] = lbl
+
+    data_dir = Path(results_dir) / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    npz_path = data_dir / f"{stem}_refined.npz"
+    np.savez_compressed(npz_path, labels=labels, keep_ids=kept_ids)
+
+    df_keep = df.iloc[keep_idx].reset_index(drop=True)
+    scaling = None
+    if len(df_keep) and "scaling [unit/px]" in df_keep.columns:
+        scaling = float(df_keep["scaling [unit/px]"].iloc[0])
+    meta = build_meta(image_path=image_path, scaling=scaling, params={
+        "mode": "refined",
+        "parent_result": f"data/{stem}.csv",
+        "n_removed": n_removed,
+        "n_kept": len(df_keep),
+    })
+    csv_path = data_dir / f"{stem}_refined.csv"
+    write_csv_with_meta(df_keep, csv_path, meta)
+    return df_keep, csv_path, npz_path
 
 
 def main():
@@ -38,22 +85,26 @@ def main():
     with Image.open(image_path) as im:
         img = np.array(im.convert("L"))
     h, w = img.shape
-    # 读取 masks（兼容旧版密集格式与新版 labels+keep_ids 紧凑格式）
-    masks = load_masks_npz(results_dir / "data" / f"{stem}.npz")
+    # 紧凑 2D 索引图（0=背景，1..n=颗粒行号+1），O(1) 点击命中与查表重绘
     df = read_result_csv(results_dir / "data" / f"{stem}.csv").reset_index(drop=True)
+    idx_map, n = load_index_map(results_dir / "data" / f"{stem}.npz",
+                                image_shape=img.shape, mask_indices=df["mask_index"])
 
-    n = len(masks)
     if n == 0:
         print("没有可精修的颗粒")
         return
-    # 预计算各颗粒像素坐标（仅一次），供点击/框选命中判定复用，
-    # 避免每次鼠标事件都对全部 mask 重做 O(H*W) 的 np.where 扫描
-    pix = [np.where(m) for m in masks]
     removed = set()
     last_removed = []  # 用于右键撤销
 
     rng = np.random.RandomState(42)
-    colors = rng.rand(n, 3)
+    colors = rng.rand(n, 3).astype(np.float32)
+
+    def _build_overlay():
+        lut_rgb = np.zeros((n + 1, 3), dtype=np.float32)
+        lut_rgb[1:] = colors
+        if removed:
+            lut_rgb[np.fromiter(removed, dtype=np.int32) + 1] = 0.0
+        return lut_rgb[idx_map]
 
     plt.switch_backend("QtAgg")  # 交互式精修需要 GUI 后端
     fig, (axL, axR) = plt.subplots(1, 2, figsize=(14, 7))
@@ -61,21 +112,13 @@ def main():
     axL.set_title("原始 SEM 图像", fontsize=13)
     axL.axis("off")
 
-    overlay = np.zeros((h, w, 3), dtype=np.float32)
-    for i, m in enumerate(masks):
-        overlay[m > 0] = colors[i]
     axR.imshow(img, cmap="gray", alpha=0.6)
-    img_ov = axR.imshow(overlay, alpha=0.5)
+    img_ov = axR.imshow(_build_overlay(), alpha=0.5)
     axR.set_title(f"左键点击颗粒剔除 / 拖拽框选批量剔除 / 右键撤销 ({n} 个)", fontsize=12)
     axR.axis("off")
 
     def redraw():
-        ov = np.zeros((h, w, 3), dtype=np.float32)
-        for i, m in enumerate(masks):
-            if i in removed:
-                continue
-            ov[m > 0] = colors[i]
-        img_ov.set_array(ov)
+        img_ov.set_array(_build_overlay())
         axR.set_title(
             f"左键剔除 / 框选批量剔除 / 右键撤销（保留 {n - len(removed)}/{n} 个，关闭窗口完成）",
             fontsize=12,
@@ -83,14 +126,23 @@ def main():
         fig.canvas.draw_idle()
 
     def find_at(cx, cy, tol=8):
+        hit = int(idx_map[cy, cx]) - 1
+        if hit >= 0 and hit not in removed:
+            return hit
+        ya, yb = max(0, cy - tol), min(h, cy + tol + 1)
+        xa, xb = max(0, cx - tol), min(w, cx + tol + 1)
+        patch = idx_map[ya:yb, xa:xb]
+        ys, xs = np.where(patch > 0)
+        if len(xs) == 0:
+            return -1
         best, best_d = -1, tol * tol
-        for i, (ys, xs) in enumerate(pix):
-            if i in removed or len(xs) == 0:
+        for py, px in zip(ys, xs):
+            idx = int(patch[py, px]) - 1
+            if idx in removed:
                 continue
-            d2 = (xs - cx) ** 2 + (ys - cy) ** 2
-            d = d2.min()
-            if d < best_d:
-                best_d, best = d, i
+            d2 = (xa + px - cx) ** 2 + (ya + py - cy) ** 2
+            if d2 < best_d:
+                best_d, best = d2, idx
         return best
 
     def onclick(event):
@@ -111,18 +163,16 @@ def main():
             redraw()
 
     def onselect(eclick, erelease):
-        x0, x1 = sorted([eclick.xdata, erelease.xdata])
-        y0, y1 = sorted([eclick.ydata, erelease.ydata])
-        batch = []
-        for i, (ys, xs) in enumerate(pix):
-            if i in removed or len(xs) == 0:
-                continue
-            inside = (xs >= x0) & (xs <= x1) & (ys >= y0) & (ys <= y1)
-            if inside.sum() > 0:
-                removed.add(i)
-                batch.append(i)
-        last_removed.extend(batch)
-        redraw()
+        x0, x1 = sorted([int(np.floor(eclick.xdata)), int(np.ceil(erelease.xdata))])
+        y0, y1 = sorted([int(np.floor(eclick.ydata)), int(np.ceil(erelease.ydata))])
+        x0, x1 = max(0, x0), min(w, x1 + 1)
+        y0, y1 = max(0, y0), min(h, y1 + 1)
+        hits = np.unique(idx_map[y0:y1, x0:x1])
+        batch = [int(v) - 1 for v in hits if v > 0 and (int(v) - 1) not in removed]
+        if batch:
+            removed.update(batch)
+            last_removed.extend(batch)
+            redraw()
 
     fig.canvas.mpl_connect("button_press_event", onclick)
     RectangleSelector(
@@ -137,70 +187,24 @@ def main():
         return
 
     keep_idx = [i for i in range(n) if i not in removed]
-    masks_keep = masks[keep_idx]
-    df_keep = df.iloc[keep_idx].reset_index(drop=True)
+    df_keep, refined_csv, refined_npz = save_refined_results(
+        results_dir, stem, (h, w), df, idx_map, keep_idx,
+        image_path=image_path, n_removed=len(removed))
 
-    # 保存精修后的数据
-    np.savez(results_dir / "data" / f"{stem}_refined.npz", array=masks_keep)
-    df_keep.to_csv(results_dir / "data" / f"{stem}_refined.csv", index=False)
-
-    # 生成精修后的叠加图
-    ov2 = np.zeros((h, w, 3), dtype=np.float32)
-    rng2 = np.random.RandomState(42)
-    colors2 = rng2.rand(len(masks_keep), 3)
-    for i, m in enumerate(masks_keep):
-        ov2[m > 0] = colors2[i]
-    fig2, ax2 = plt.subplots(1, 2, figsize=(14, 7))
-    ax2[0].imshow(img, cmap="gray")
-    ax2[0].set_title("原始 SEM 图像", fontsize=13)
-    ax2[0].axis("off")
-    ax2[1].imshow(img, cmap="gray", alpha=0.6)
-    ax2[1].imshow(ov2, alpha=0.5)
-    ax2[1].set_title(f"精修后分割结果（{len(masks_keep)} 个颗粒）", fontsize=13)
-    ax2[1].axis("off")
-    plt.tight_layout()
+    # 生成精修后的叠加图与直方图
+    keep_ids = np.asarray(keep_idx, dtype=np.int32) + 1
     overlay_path = results_dir / f"{stem}_refined_overlay.png"
-    plt.savefig(overlay_path, dpi=150, bbox_inches="tight")
-    plt.close(fig2)
-
-    # 生成精修后的直方图
-    d = df_keep["equivalent_diameter_area"]
-    fig3, ax3 = plt.subplots(figsize=(9, 6))
-    ax3.hist(d, bins=20, edgecolor="k", color="#0081C6", alpha=0.8)
-    if len(d) > 0:
-        ax3.axvline(d.mean(), color="red", linestyle="--", linewidth=1.5,
-                    label=f"均值 {d.mean():.2f} um")
-        ax3.axvline(d.median(), color="green", linestyle="--", linewidth=1.5,
-                    label=f"中位数 {d.median():.2f} um")
-    ax3.set_xlabel("等效直径 D_eq (um)", fontsize=13)
-    ax3.set_ylabel("颗粒数量", fontsize=13)
-    ax3.set_title("粒径分布直方图（精修后）", fontsize=15)
-    ax3.legend(fontsize=11)
-    ax3.grid(axis="y", alpha=0.3)
-    plt.tight_layout()
     hist_path = results_dir / f"{stem}_refined_histogram.png"
-    plt.savefig(hist_path, dpi=150, bbox_inches="tight")
-    plt.close(fig3)
+    d = df_keep["equivalent_diameter_area"]
+    save_report_plots(img, idx_map, keep_ids, d.values, overlay_path, hist_path)
 
     print(f"剔除 {len(removed)} 个，保留 {len(keep_idx)} 个")
-    print(f"数据已保存: {results_dir / (stem + '_refined.csv')}")
+    print(f"数据已保存: {refined_csv}")
+    print(f"掩膜已保存: {refined_npz}")
     print(f"叠加图: {overlay_path}")
     print(f"直方图: {hist_path}")
-    print("\n========== 精修后粒径统计 ==========")
-    print(f"颗粒数: {len(d)}")
     if len(d) > 0:
-        s = compute_stats(d.values.astype(float))
-        print(f"平均粒径: {s['mean']:.3f} ± {s['std']:.3f} um")
-        print(f"中位粒径 D50: {s['d50']:.3f} um")
-        print(f"D10: {s['d10']:.3f} um")
-        print(f"D90: {s['d90']:.3f} um")
-        print(f"最小: {d.min():.3f} um  最大: {s['dmax']:.3f} um")
-        print(f"变异系数 CV: {s['cv']:.1f}%")
-        if "solidity" in df_keep.columns:
-            print(f"平均圆形度 solidity: {df_keep['solidity'].mean():.3f}")
-        if "eccentricity" in df_keep.columns:
-            print(f"平均偏心率: {df_keep['eccentricity'].mean():.3f}")
-    print("=====================================")
+        print_stats(df_keep)
 
 
 if __name__ == "__main__":

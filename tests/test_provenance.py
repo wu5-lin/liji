@@ -21,6 +21,7 @@ def test_write_read_roundtrip(tmp_path):
     head = p.read_text(encoding="utf-8-sig").splitlines()
     assert any("liji-provenance" in l for l in head)
     assert any("git_commit" in l for l in head)
+    assert any(l.startswith("# git_dirty:") for l in head)
     assert any("mode: test" in l for l in head)
     back = pv.read_result_csv(p)
     assert list(back["equivalent_diameter_area"]) == [1.5, 2.5]

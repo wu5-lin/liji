@@ -16,9 +16,8 @@ from pathlib import Path
 import matplotlib
 matplotlib.use("Agg")  # 仅生成图片并保存，无需 GUI 后端
 import numpy as np
-import pandas as pd
 from provenance import read_result_csv
-from sci_figures import (setup_cjk_font, compute_stats,
+from sci_figures import (setup_cjk_font, make_summary_table,
                          make_combined_histograms)
 
 setup_cjk_font()
@@ -40,7 +39,6 @@ def main():
         print(f"在 {rdir} 中未找到结果 CSV")
         return
 
-    rows = []
     datas = []
     for f in csvs:
         df = read_result_csv(f)
@@ -48,27 +46,15 @@ def main():
             continue
         d = df["equivalent_diameter_area"].values.astype(float)
         d = d[np.isfinite(d)]
-        s = compute_stats(d)
-        if s.get("n", 0) == 0:
+        if len(d) == 0:
             continue
-        rows.append({
-            "图片": f.stem,
-            "颗粒数": s["n"],
-            "D10 (um)": round(s["d10"], 3),
-            "D50 (um)": round(s["d50"], 3),
-            "D90 (um)": round(s["d90"], 3),
-            "平均 (um)": round(s["mean"], 3),
-            "CV (%)": round(s["cv"], 1),
-            "最大 (um)": round(s["dmax"], 3),
-        })
         datas.append((f.stem, d))
 
-    if not rows:
+    if not datas:
         print("没有可用的颗粒数据")
         return
 
-    sumdf = pd.DataFrame(rows)
-    sumdf.to_csv(rdir / "summary_stats.csv", index=False, encoding="utf-8-sig")
+    sumdf = make_summary_table(datas, rdir / "summary_stats.csv")
     print("\n========== 批量汇总 ==========")
     print(sumdf.to_string(index=False))
     print(f"\n平均 D50: {sumdf['D50 (um)'].mean():.3f} um")

@@ -28,37 +28,21 @@ from PIL import Image
 import particle_analysis_cv as cv
 
 
-def _longest_run(mask):
-    """1D bool 数组最长连续 True 段 (start, end_inclusive)；无则 None。"""
-    best = None
-    cur = -1
-    n = len(mask)
-    for i in range(n + 1):
-        if i < n and mask[i]:
-            if cur < 0:
-                cur = i
-        elif cur >= 0:
-            if best is None or i - 1 - cur > best[1] - best[0]:
-                best = (cur, i - 1)
-            cur = -1
-    return best
-
-
 def detect_panels_white(gray, bright_thr=235, frac=0.5, min_panel=120):
     """白色分隔条检测（移植自网页端 detectFigurePanels）。
 
     行/列中 >bright_thr 像素占比 > frac 视为分隔条，取最长条带把图切成
     上下/左右两段；两组各两段组合成 ≤4 个 panel，均须 >= min_panel。
     返回 [(r0, r1, c0, c1), ...] 行优先；检测不到多 panel 返回 None。"""
+    from select_scalebar import _longest_run
     h, w = gray.shape
-    row_hit = np.array([(gray[y] > bright_thr).mean() > frac for y in range(h)])
-    col_hit = np.array([(gray[:, x] > bright_thr).mean() > frac for x in range(w)])
-    rs = _longest_run(row_hit)
-    cs = _longest_run(col_hit)
+    bright = gray > bright_thr
+    rs = _longest_run(bright.mean(axis=1) > frac)
+    cs = _longest_run(bright.mean(axis=0) > frac)
     if rs is None and cs is None:
         return None
-    y_bands = ([(0, rs[0]), (rs[1] + 1, h)] if rs is not None else [(0, h)])
-    x_bands = ([(0, cs[0]), (cs[1] + 1, w)] if cs is not None else [(0, w)])
+    y_bands = ([(0, rs[0]), (rs[0] + rs[1], h)] if rs is not None else [(0, h)])
+    x_bands = ([(0, cs[0]), (cs[0] + cs[1], w)] if cs is not None else [(0, w)])
     panels = []
     for r0, r1 in y_bands:
         for c0, c1 in x_bands:
@@ -172,15 +156,17 @@ def analyze_figure(image_path, bar_um, scaling_fallback=None,
             "invert": invert,
             "cal_rel_unc": cal_rel_unc,
         })
+        keep_ids = (np.where(keep)[0] + 1).astype(int)
+        ann = annotate_overlay(gray, labels, keep_ids)
         csv_path, overlay_path, hist_path = cv.export_results(
-            out_dir, name, gray, labels, df, keep, meta=meta)
+            out_dir, name, gray, labels, df, keep, meta=meta, ann=ann)
         print(f"CSV: {csv_path}")
-        cv.print_stats(df, labels, scaling, keep, cal_rel_unc=cal_rel_unc)
 
+        # 先收集结果再打印：控制台编码失败不应影响汇总表/组合图
         d = df["equivalent_diameter_area"].values.astype(float)
         datas.append((name, d))
-        keep_ids = (np.where(keep)[0] + 1).astype(int)
-        anns.append((name, annotate_overlay(gray, labels, keep_ids)))
+        anns.append((name, ann))
+        cv.print_stats(df, labels, scaling, keep, cal_rel_unc=cal_rel_unc)
 
     # ---- 汇总 ----
     sumdf = None

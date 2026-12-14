@@ -2,7 +2,7 @@
 """结果溯源元数据（provenance）：
 
 每份结果 CSV 头部自动嵌入 # 注释行，记录这次测量是怎么来的：
-  - git commit（代码版本）
+  - git commit（代码版本）+ 工作区是否含未提交改动（git_dirty）
   - 原图路径 + SHA-1（数据血缘：结果 ↔ 原始图一一对应）
   - 标定 um/px 与全部分割参数
   - 时间戳
@@ -45,6 +45,24 @@ def get_git_commit():
     return "unknown"
 
 
+@lru_cache(maxsize=1)
+def get_git_dirty():
+    """工作区是否有未提交的已跟踪改动：'clean' / 'dirty' / 'unknown'。
+
+    只统计已跟踪文件（--untracked-files=no）：未跟踪的结果目录、图片
+    不算代码变更，但算法源码有改动时 commit 不足以代表本次结果。"""
+    try:
+        r = subprocess.run(
+            ["git", "status", "--porcelain", "--untracked-files=no"],
+            cwd=Path(__file__).resolve().parent,
+            capture_output=True, text=True, timeout=10)
+        if r.returncode == 0:
+            return "dirty" if r.stdout.strip() else "clean"
+    except Exception:
+        pass
+    return "unknown"
+
+
 def sha1_of_file(path, chunk=1 << 20):
     """原图 SHA-1（数据血缘锚点）；文件不可读返回 'n/a'。"""
     try:
@@ -65,6 +83,7 @@ def build_meta(image_path=None, scaling=None, params=None, extra=None):
     meta = {
         "tool": "liji 阈值法粒径分析",
         "git_commit": get_git_commit(),
+        "git_dirty": get_git_dirty(),
         "timestamp": datetime.datetime.now().isoformat(timespec="seconds"),
     }
     if image_path:
