@@ -26,6 +26,9 @@ class Worker(QThread):
 
     def __init__(self, task):
         super().__init__()
+        if sys.platform == "darwin":
+            # Native scientific extensions need more stack than a default macOS worker.
+            self.setStackSize(8 * 1024 * 1024)
         self.task = task
         self.error = self.result = None
 
@@ -616,10 +619,17 @@ def main():
     os.environ["MPLBACKEND"] = "Agg"
     test = "--self-test" in sys.argv
     if test:
+        if sys.stderr is not None:
+            import faulthandler
+            faulthandler.enable()
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
     app = create_app()
     win = MainWindow(test=test)
     win.show()
+    if sys.platform == "darwin":
+        # Initialize the macOS native extension loaders and font manager on the main thread.
+        app.processEvents()
+        import desktop_jobs
     if test:
         from desktop_smoke import run
         return run(app, win, Path(sys.argv[sys.argv.index("--self-test") + 1]))
