@@ -1,10 +1,29 @@
 # liji · SEM 图像粒径分析
 
-[English](README.md) · [MIT License](LICENSE) · [自动化测试](https://github.com/wu5-lin/liji/actions/workflows/test.yml) · [反馈问题](https://github.com/wu5-lin/liji/issues)
+[下载桌面版](https://github.com/wu5-lin/liji/releases/latest) · [English](README.md) · [版本记录](CHANGELOG.md) · [MIT License](LICENSE) · [反馈问题](https://github.com/wu5-lin/liji/issues)
 
 liji 在本地处理扫描电镜图像，支持交互标定、批量分割、手动剔除误检和论文插图导出。每颗粒的测量结果写入 CSV，分割标签保存为 NPZ。CSV 头部记录源图哈希、代码版本和参数，方便复核。
 
-从 [环境安装](#环境安装) 开始。没有 SEM 原图也可以运行 [回归测试](#可复现基线)。使用自己的图像时，请先按图中标尺校准。下文的比例尺参数只用来演示命令格式。
+## 下载桌面版
+
+打开 [最新正式版](https://github.com/wu5-lin/liji/releases/latest)，在页面下方的 Assets 中选择对应平台的文件，无需另装 Python。
+
+| 系统 | 下载与启动 |
+|---|---|
+| Windows x64 | 下载以 `Windows-x64-Setup.exe` 结尾的安装包，安装后从桌面或开始菜单启动。也可以完整解压 `Windows-x64-portable.zip`，双击 `Liji.exe`，保留旁边的 `_internal` 文件夹。 |
+| macOS | Apple 芯片选择 `macOS-arm64.zip`，Intel 芯片选择 `macOS-x64.zip`，解压后打开 `Liji.app`。 |
+| Linux | 根据架构下载 `Linux-x64.tar.gz` 或 `Linux-arm64.tar.gz`，解压后运行 `Liji`。分别在 Ubuntu 22.04 x64 和 24.04 ARM64 构建。 |
+
+Windows 和 macOS 版本没有商业代码签名或 Apple 公证，系统可能提示风险或阻止启动。发布页提供 SHA-256 校验文件。
+
+![使用仓库内的合成晶粒测试图预览粒径分割](docs/desktop-zh.png)
+
+1. 拖入图片或文件夹。若组合图的每个子图都有标尺，点击“组合图”并输入各标尺共同的物理长度。
+2. 输入实测的 µm/px，或点击“识别标尺”“标记两端”，核对黄色标记线后输入标尺标注值。文件夹模式要求所有图片共用同一比例尺。
+3. 点击“预览当前图”。滚轮缩放，拖动平移，点击颗粒剔除误检，也可以撤销。预览会显示颗粒数与 D10、D50、D90。
+4. 点击“分析并导出”，完成后点击“打开结果”。每次都会在图片旁或指定位置的 `Liji-results/` 下新建时间戳目录。CSV 记录版本和构建提交。
+
+以下是源码运行和旧版命令行说明。示例参数只演示命令格式，请按实际图片校准。
 
 ## 分析引擎（当前约定）
 
@@ -90,7 +109,7 @@ source .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
 
-依赖文件已固定 NumPy、pandas 和 PyQt6 的版本。Windows 下也可直接用 `.\.venv\Scripts\python.exe` 代替下面的 `python`，无需激活虚拟环境。
+依赖文件已固定 NumPy、pandas 和 PySide6 Essentials 的版本。使用全新虚拟环境，在项目根目录运行 `python core/desktop.py` 即可打开桌面版。
 
 ## 用法
 
@@ -116,7 +135,7 @@ python core/select_scalebar.py <图片> --length 20
 
 或直接双击 `粒径分析.bat`（单图） / `批量分析.bat`（文件夹）。
 
-## 批处理结果管理
+## 旧版批处理结果管理
 
 - 同一文件夹中的图片应使用同一比例尺。光照不均时可以给 `batch_analyze.py` 添加 `--adaptive`，对应界面的“自适应阈值”。`--offset` 只在全局 Otsu 模式下生效。
 - 输入文件名去掉扩展名后应保持唯一。例如 `a.png` 和 `a.tif` 会产生同名结果。遇到重名、与自动切分的子图重名或使用精修专用后缀 `_refined` 时，程序会提示先重命名。
@@ -143,4 +162,4 @@ python -m pytest tests/ -q
 
 ## 许可证
 
-liji 自有代码采用 [MIT 许可证](LICENSE)。第三方依赖各自遵循其许可证。图形界面使用 PyQt6，打包和分发时请查阅 [Riverbank 的 PyQt 许可说明](https://riverbankcomputing.com/software)。
+liji 自有代码采用 [MIT 许可证](LICENSE)。请参阅 [第三方依赖说明](tools/THIRD_PARTY.md) 和 [版本发布流程](docs/RELEASING.md)。

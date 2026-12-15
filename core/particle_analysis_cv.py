@@ -607,8 +607,7 @@ def interactive(gray, scaling, out_dir, stem, image_path=None, cal_rel_unc=0.0):
         redraw()
 
     def schedule_redraw(_=None):
-        if timer.running:
-            timer.stop()
+        timer.stop()
         timer.start()
 
     timer.add_callback(_timer_fire)

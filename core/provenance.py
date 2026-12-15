@@ -20,19 +20,34 @@ read_result_csv() 兼容读取新版（# 注释头）与旧版（3 行非 # 头�
 """
 import datetime
 import hashlib
+import json
 import subprocess
+import sys
 from functools import lru_cache
 from pathlib import Path
 
 import pandas as pd
 
+from liji_version import __version__
+
 PROVENANCE_TAG = "liji-provenance v1"
+
+
+@lru_cache(maxsize=1)
+def _packaged_build():
+    # A bundled app must never identify itself with the user's current repository.
+    try:
+        return json.loads((Path(sys._MEIPASS) / "build-info.json").read_text(encoding="utf-8"))
+    except (AttributeError, OSError, ValueError):
+        return {}
 
 
 @lru_cache(maxsize=1)
 def get_git_commit():
     """当前仓库的短 commit hash（代码版本）；失败返回 'unknown'。
     结果进程内缓存，批量处理多张图时不再反复 spawn git 子进程。"""
+    if getattr(sys, "frozen", False):
+        return _packaged_build().get("commit", "unknown")
     try:
         r = subprocess.run(
             ["git", "rev-parse", "--short", "HEAD"],
@@ -51,6 +66,8 @@ def get_git_dirty():
 
     只统计已跟踪文件（--untracked-files=no）：未跟踪的结果目录、图片
     不算代码变更，但算法源码有改动时 commit 不足以代表本次结果。"""
+    if getattr(sys, "frozen", False):
+        return _packaged_build().get("dirty", "unknown")
     try:
         r = subprocess.run(
             ["git", "status", "--porcelain", "--untracked-files=no"],
@@ -82,6 +99,7 @@ def build_meta(image_path=None, scaling=None, params=None, extra=None):
     """组装溯源元数据 dict（有序）。params 传分割参数字典。"""
     meta = {
         "tool": "liji 阈值法粒径分析",
+        "liji_version": __version__,
         "git_commit": get_git_commit(),
         "git_dirty": get_git_dirty(),
         "timestamp": datetime.datetime.now().isoformat(timespec="seconds"),
