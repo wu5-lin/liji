@@ -90,6 +90,18 @@ def smoke_test(info):
         proc = subprocess.run([str(exe), "--self-test", str(report)], cwd=tmp, timeout=240,
                               env={**os.environ, "QT_QPA_PLATFORM": "offscreen", "PYTHONUTF8": "1"})
         if not report.is_file():
+            if OS == "macOS" and os.environ.get("GITHUB_ACTIONS"):
+                import time
+                time.sleep(5)
+                reports = Path.home() / "Library/Logs/DiagnosticReports"
+                for path in sorted(reports.glob("Liji*.ips"))[-1:]:
+                    crash = json.loads(path.read_text().split("\n", 1)[1])
+                    images = crash.get("usedImages", [])
+                    print("Crash", crash.get("exception"), flush=True)
+                    for thread in crash.get("threads", []):
+                        if thread.get("triggered"):
+                            for frame in thread["frames"][:15]:
+                                print(images[frame["imageIndex"]].get("name"), frame.get("symbol"))
             raise RuntimeError(f"No smoke-test report, exit code {proc.returncode}")
         result = json.loads(report.read_text(encoding="utf-8"))
         print(result, flush=True)
