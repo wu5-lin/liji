@@ -5,16 +5,18 @@ from pathlib import Path
 import sys
 import traceback
 
-from PySide6.QtCore import QLocale, QSettings, QThread, QTimer, QUrl, Qt, Signal
+from PySide6.QtCore import QLocale, QSize, QSettings, QThread, QTimer, QUrl, Qt, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QIcon, QKeySequence, QPalette, QPixmap, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFrame,
+    QApplication, QButtonGroup, QComboBox, QFileDialog, QFrame,
     QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow,
-    QMessageBox, QProgressBar, QPushButton, QSizePolicy, QSpinBox, QStackedWidget,
+    QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSlider, QStackedWidget,
     QVBoxLayout, QWidget,
 )
 
-from desktop_widgets import ImageView, STYLE, mark
+from desktop_art import INK, TEAL, glyph, icon, import_art
+from desktop_widgets import DiameterInput, Distribution, DropZone, ImageView, OffsetInput, Option, mark
+from desktop_style import STYLE
 from liji_version import __version__
 
 RELEASES = "https://github.com/wu5-lin/liji/releases"
@@ -58,6 +60,12 @@ def row(*widgets):
     return layout
 
 
+def divider(height):
+    widget = QFrame(objectName="divider")
+    widget.setFixedHeight(height)
+    return widget
+
+
 def card(name="card", padding=17):
     frame = QFrame()
     frame.setObjectName(name)
@@ -76,6 +84,7 @@ class MainWindow(QMainWindow):
         self.worker = self.manual = None
         self.removed = {}
         self._strings = []
+        self._tips = []
         self.errors = []
         self.prefs = QSettings("wu5-lin", "Liji")
         default = "zh" if QLocale.system().language() == QLocale.Language.Chinese else "en"
@@ -83,7 +92,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"Liji   v{__version__}")
         self.setWindowIcon(QIcon(QPixmap.fromImage(mark())))
         self.setAcceptDrops(True)
-        self.setMinimumSize(920, 645)
+        self.setMinimumSize(860, 545)
         screen = self.screen().availableGeometry()
         self.resize(min(1220, screen.width() - 48), min(806, screen.height() - 64))
         root = QWidget()
@@ -105,11 +114,20 @@ class MainWindow(QMainWindow):
         self.progress.hide()
         page.addWidget(self.progress)
         footer = QHBoxLayout()
-        footer.setContentsMargins(22, 1, 19, 10)
+        footer.setContentsMargins(22, 0, 20, 10)
+        self.dot = label("", "dot")
+        self.dot.setFixedSize(8, 8)
+        footer.addWidget(self.dot)
+        footer.setSpacing(9)
         self.status = label("", "muted")
         self.status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         footer.addWidget(self.status, 1)
-        self.show_output = self.button("打开结果", "Show results", self.reveal, "small")
+        self.lock = label()
+        self.lock.setPixmap(glyph("lock", "#637B86", 15))
+        self.privacy = self.title("本机处理", "On-device processing", "muted")
+        footer.addWidget(self.lock)
+        footer.addWidget(self.privacy)
+        self.show_output = self.button("打开结果", "Show results", self.reveal, "link", "folder")
         footer.addWidget(self.show_output)
         page.addLayout(footer)
         self.shortcuts = []
@@ -132,101 +150,188 @@ class MainWindow(QMainWindow):
     def title(self, zh, en, style="section"):
         return self.bind(label("", style), zh, en)
 
-    def button(self, zh, en, slot, style=""):
+    def button(self, zh, en, slot, style="", symbol=None):
         btn = self.bind(QPushButton(), zh, en)
         btn.setObjectName(style)
+        if symbol:
+            color = "#FFFFFF" if style == "primary" else TEAL if style == "accent" else INK
+            btn.setIcon(icon(symbol, color))
+            btn.setIconSize(QSize(17, 17))
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
         btn.clicked.connect(slot)
         return btn
 
+    def tool(self, symbol, zh, en, slot):
+        btn = self.button("", "", slot, "tool", symbol)
+        self._tips.append((btn, zh, en))
+        btn.setAccessibleName(self.t(zh, en))
+        btn.setToolTip(self.t(zh, en))
+        return btn
+
     def _header(self, page):
-        frame, top = card("header", 13)
+        frame, top = card("header", 12)
+        top.setContentsMargins(20, 12, 18, 12)
         logo = label()
-        logo.setPixmap(QPixmap.fromImage(mark(96)).scaled(36, 36, Qt.AspectRatioMode.KeepAspectRatio,
-                                                          Qt.TransformationMode.SmoothTransformation))
-        self.open_btn = self.button("打开图片", "Open image", self.choose_image, "primary")
-        self.folder_btn = self.button("批量文件夹", "Open folder", self.choose_folder)
-        self.panel_btn = self.button("组合图", "Multi-panel", lambda: self.choose_image(True))
-        self.language = self.button("EN", "中文", self.switch_language, "small")
-        news = self.button("版本记录", "Releases", lambda: QDesktopServices.openUrl(QUrl(RELEASES)), "small")
-        top.addLayout(row(logo, label("Liji", "brand"), label(f"v{__version__}", "version"),
-                          self.title("SEM 粒径分析", "SEM particle sizing", "muted"), None,
-                          self.open_btn, self.folder_btn, self.panel_btn, news, self.language))
+        pix = QPixmap.fromImage(mark(108))
+        pix.setDevicePixelRatio(3)
+        logo.setPixmap(pix)
+        version = label(f"v{__version__}", "version")
+        version.setFixedHeight(23)
+        self.subtitle = self.title("SEM 粒径分析", "SEM particle sizing", "muted")
+        self.open_btn = self.button("打开图片", "Open image", self.choose_image, "nav", "image")
+        self.folder_btn = self.button("批量文件夹", "Open folder", self.choose_folder, "nav", "folder")
+        self.panel_btn = self.button("组合图", "Multi-panel", lambda: self.choose_image(True), "nav", "panels")
+        self.language = self.button("EN", "中文", self.switch_language, "small", "language")
+        self.news = self.button("版本记录", "Releases", lambda: QDesktopServices.openUrl(QUrl(RELEASES)), "nav", "history")
+        top.addLayout(row(logo, label("Liji", "brand"), version, self.subtitle, None,
+                          self.open_btn, self.folder_btn, self.panel_btn, divider(20), self.news, self.language))
         page.addWidget(frame)
 
     def _viewer(self, body):
-        frame, area = card(padding=14)
-        body.addWidget(frame, 1)
-        self.back = self.button("‹", "‹", lambda: self.files.setCurrentIndex(self.index - 1))
-        self.next = self.button("›", "›", lambda: self.files.setCurrentIndex(self.index + 1))
+        column = QVBoxLayout()
+        column.setSpacing(12)
+        body.addLayout(column, 1)
+        frame, area = card(padding=12)
+        area.setSpacing(9)
+        column.addWidget(frame, 1)
+        self.toolbar = QWidget()
+        tools = QVBoxLayout(self.toolbar)
+        tools.setContentsMargins(0, 0, 0, 0)
+        self.back = self.tool("left", "上一张", "Previous image", lambda: self.files.setCurrentIndex(self.index - 1))
+        self.next = self.tool("right", "下一张", "Next image", lambda: self.files.setCurrentIndex(self.index + 1))
         self.files = QComboBox()
         self.files.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        self.files.addItem(self.t("尚未导入图片", "No image selected"))
         self.files.currentIndexChanged.connect(self.change_image)
-        self.original = self.button("对比原图", "Original", self.show_image, "small")
-        self.original.setCheckable(True)
+        self.dimensions = label("", "muted")
+        self.original = self.button("原图", "Original", self.show_image, "tab")
+        self.segmented = self.button("分割图", "Outlines", self.show_image, "tab")
+        modes = QButtonGroup(self)
+        for button in (self.original, self.segmented):
+            button.setCheckable(True)
+            modes.addButton(button)
+        self.original.setChecked(True)
+        switch, tabs = card("switch", 3)
+        tabs.addLayout(row(self.original, self.segmented))
+        toolbar = row(self.back, self.next, divider(18), self.files, self.dimensions, switch)
+        toolbar.setStretch(3, 1)
+        tools.addLayout(toolbar)
+        area.addWidget(self.toolbar)
+        self.pages = QStackedWidget()
+        empty = DropZone(objectName="empty")
+        inner = QVBoxLayout(empty)
+        inner.setSpacing(12)
+        inner.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        art = label()
+        art.setPixmap(import_art())
+        self.browse = self.button("选择图片", "Browse images", self.choose_image, "primary", "image")
+        self.browse.setMinimumWidth(144)
+        for item in (art, self.title("拖入图片或文件夹", "Drop an image or folder here", "dropTitle"),
+                     label("TIFF   ·   PNG   ·   JPEG   ·   BMP", "dropText"), self.browse):
+            inner.addWidget(item, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.pages.addWidget(empty)
         self.view = ImageView()
         self.view.clicked.connect(self.click_view)
-        self.fit_btn = self.button("适应窗口", "Fit", self.view.fit, "small")
-        toolbar = row(self.back, self.files, self.next, self.original, self.fit_btn)
-        toolbar.setStretch(1, 1)
-        area.addLayout(toolbar)
-        self.pages = QStackedWidget()
-        empty, inner = card("empty")
-        inner.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        hint = label()
-        hint.setPixmap(QPixmap.fromImage(mark(150)).scaled(66, 66, Qt.AspectRatioMode.KeepAspectRatio,
-                                                         Qt.TransformationMode.SmoothTransformation))
-        for widget in (hint, self.title("将图片或文件夹拖到这里", "Drop an image or a folder here", "dropTitle"),
-                       label("TIFF   /   PNG   /   JPEG   /   BMP", "dropText"),
-                       self.button("从电脑选择图片", "Browse images", self.choose_image)):
-            inner.addWidget(widget, 0, Qt.AlignmentFlag.AlignHCenter)
-        self.pages.addWidget(empty)
         self.pages.addWidget(self.view)
         area.addWidget(self.pages, 1)
-        self.hint = self.title("滚轮缩放，拖动平移，预览后点击颗粒可剔除",
-                               "Scroll to zoom, drag to pan, click a particle to exclude it.", "muted")
-        self.hint.setWordWrap(True)
-        self.undo_btn = self.button("撤销剔除", "Undo", self.undo, "small")
-        hint_row = row(self.hint, self.undo_btn)
-        hint_row.setStretch(0, 1)
-        area.addLayout(hint_row)
+        self.view_tools = QWidget()
+        strip = QVBoxLayout(self.view_tools)
+        strip.setContentsMargins(0, 0, 0, 0)
+        self.zoom_out = self.tool("minus", "缩小", "Zoom out", lambda: self.view.zoom(-1))
+        self.zoom_in = self.tool("plus", "放大", "Zoom in", lambda: self.view.zoom(1))
+        self.ratio = label("", "zoom")
+        self.ratio.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.ratio.setMinimumWidth(48)
+        self.fit_btn = self.tool("fit", "适应窗口", "Fit image", self.view.fit)
+        self.view.zoom_changed.connect(self.zoom_updated)
+        self.hint = label("", "hint")
+        self.hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.undo_btn = self.button("撤销剔除", "Undo", self.undo, "small", "undo")
+        hint_row = row(self.zoom_out, self.ratio, self.zoom_in, divider(18),
+                       self.fit_btn, self.hint, self.undo_btn)
+        hint_row.setStretch(5, 1)
+        strip.addLayout(hint_row)
+        area.addWidget(self.view_tools)
+        self._results(column)
+
+    def zoom_updated(self, percent, step):
+        self.ratio.setText(f"{percent}%")
+        self.zoom_out.setEnabled(step > 0)
+        self.zoom_in.setEnabled(step < 20)
+
+    def _results(self, column):
+        results, content = card("results", 16)
+        column.addWidget(results)
+        cells = QHBoxLayout()
+        cells.setSpacing(16)
+        content.addLayout(cells)
         self.metrics = []
-        grid = QGridLayout()
-        for col, name in enumerate(("N", "D10", "D50", "D90")):
-            caption = (self.title("颗粒数", "Particles", "muted") if not col
-                       else label(name + "  (µm)", "muted"))
-            value = label("—", "metric")
-            grid.addWidget(caption, 0, col)
-            grid.addWidget(value, 1, col)
-            grid.setColumnStretch(col, 1)
+        for name in ("N", "D10", "D50", "D90"):
+            cell = QVBoxLayout()
+            cell.setSpacing(3)
+            if name == "N":
+                caption = self.title("颗粒数", "Particles", "caption")
+            else:
+                caption = label(name + "  (µm)", "caption")
+                cells.addWidget(divider(41))
+            value = label("—", "count" if name == "N" else "metric")
+            cell.addWidget(caption)
+            cell.addWidget(value)
+            cells.addLayout(cell, 1)
             self.metrics.append(value)
-        area.addLayout(grid)
+        self.chart = Distribution()
+        self.chart_title = self.title("粒径分布 (µm)", "Size distribution (µm)", "caption")
+        self.chart_rule = divider(41)
+        chart = QVBoxLayout()
+        chart.setSpacing(3)
+        chart.addWidget(self.chart_title)
+        chart.addWidget(self.chart)
+        cells.addWidget(self.chart_rule)
+        cells.addLayout(chart, 2)
+        self.results = results
+
+    def _section(self, zh, en, symbol):
+        lead = label()
+        lead.setPixmap(glyph(symbol, TEAL, 20))
+        return row(lead, self.title(zh, en), None)
 
     def _parameters(self, body):
-        self.panel, box = card()
-        self.panel.setFixedWidth(320)
+        self.panel, panel = card(padding=18)
+        self.panel.setFixedWidth(332)
         body.addWidget(self.panel)
-        box.addWidget(self.title("比例尺", "Calibration"))
+        self.settings_area = QScrollArea(objectName="settings")
+        self.settings_area.setWidgetResizable(True)
+        self.settings_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        controls = QWidget(objectName="controls")
+        box = QVBoxLayout(controls)
+        self.settings_layout = box
+        box.setContentsMargins(0, 0, 2, 0)
+        box.setSpacing(12)
+        self.settings_area.setWidget(controls)
+        panel.addWidget(self.settings_area, 1)
+        box.addLayout(self._section("比例尺标定", "Calibration", "ruler"))
         self.scale = QLineEdit()
         self.scale.setPlaceholderText(self.t("输入实测值", "Measured value"))
         self.scale.textChanged.connect(self.invalidate)
         box.addLayout(row(self.scale, label("µm / px", "muted")))
-        self.auto = self.button("识别标尺", "Detect bar", self.detect)
-        self.manual_btn = self.button("标记两端", "Mark ends", self.mark_line)
+        self.auto = self.button("识别标尺", "Detect bar", self.detect, "", "detect")
+        self.manual_btn = self.button("标记两端", "Mark ends", self.mark_line, "", "mark")
         self.manual_btn.setCheckable(True)
         box.addLayout(row(self.auto, self.manual_btn))
-        self.scale_help = self.title("批量分析时请确认所有图片的比例尺一致。", "Use one scale for all images in a folder.", "muted")
+        self.scale_help = label("", "muted")
         self.scale_help.setWordWrap(True)
         box.addWidget(self.scale_help)
+        box.addSpacing(2)
         box.addWidget(QFrame(objectName="rule"))
-        box.addWidget(self.title("颗粒筛选", "Particle filters"))
+        box.addSpacing(1)
+        box.addLayout(self._section("颗粒筛选", "Particle filters", "sliders"))
         fields = QGridLayout()
-        fields.setHorizontalSpacing(10)
-        self.min_d, self.max_d = QDoubleSpinBox(), QDoubleSpinBox()
-        for col, (control, value, zh, en) in enumerate(((self.min_d, 0.5, "最小", "Min"),
-                                                        (self.max_d, 20.0, "最大", "Max"))):
-            fields.addWidget(self.title(zh + " (µm)", en + " (µm)", "muted"), 0, col)
+        fields.setHorizontalSpacing(12)
+        fields.setVerticalSpacing(6)
+        self.min_d, self.max_d = DiameterInput(), DiameterInput()
+        for col, (control, value, zh, en) in enumerate(((self.min_d, 0.5, "最小粒径", "Minimum"),
+                                                        (self.max_d, 20.0, "最大粒径", "Maximum"))):
+            fields.addWidget(self.title(zh + " (µm)", en + " (µm)", "caption"), 0, col)
             control.setRange(0.0, 1000000)
             control.setDecimals(3)
             control.setSingleStep(0.1)
@@ -234,33 +339,58 @@ class MainWindow(QMainWindow):
             control.valueChanged.connect(self.invalidate)
             fields.addWidget(control, 1, col)
         box.addLayout(fields)
-        self.offset = QSpinBox()
+        self.offset = OffsetInput()
         self.offset.setRange(-255, 255)
+        self.offset.setFixedWidth(76)
+        self.offset_slider = QSlider(Qt.Orientation.Horizontal)
+        self.offset_slider.setRange(self.offset.minimum(), self.offset.maximum())
+        self.offset_slider.setValue(self.offset.value())
+        self.offset_slider.setTracking(False)
+        self.offset_slider.valueChanged.connect(self.offset.setValue)
+        self.offset.valueChanged.connect(self.offset_slider.setValue)
         self.offset.valueChanged.connect(self.invalidate)
-        box.addLayout(row(self.title("阈值偏移", "Otsu offset", "muted"), None, self.offset))
+        box.addLayout(row(self.title("阈值偏移", "Otsu offset", "caption"), self.offset_slider, self.offset))
         checks = QGridLayout()
-        checks.setVerticalSpacing(10)
-        self.ws, self.border, self.invert, self.adaptive = [QCheckBox() for _ in range(4)]
+        checks.setVerticalSpacing(11)
+        checks.setHorizontalSpacing(12)
+        self.ws, self.border, self.invert, self.adaptive = [Option() for _ in range(4)]
         for idx, (control, zh, en) in enumerate(((self.ws, "分水岭", "Watershed"),
                                                 (self.border, "去除边缘", "Skip edges"),
                                                 (self.invert, "暗色颗粒", "Dark grains"),
-                                                (self.adaptive, "自适应", "Adaptive"))):
+                                                (self.adaptive, "自适应阈值", "Adaptive"))):
             self.bind(control, zh, en)
+            control.setCursor(Qt.CursorShape.PointingHandCursor)
             control.setChecked(idx < 2)
             control.toggled.connect(self.invalidate)
             checks.addWidget(control, idx // 2, idx % 2)
         box.addLayout(checks)
         box.addStretch()
-        box.addWidget(QFrame(objectName="rule"))
+        panel.addWidget(QFrame(objectName="rule"))
         self.destination = label("", "muted")
         self.destination.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        dest = row(self.destination, self.button("更改位置", "Save to…", self.change_folder, "small"))
-        dest.setStretch(0, 1)
-        box.addLayout(dest)
-        self.preview_btn = self.button("预览当前图", "Preview image", self.preview, "accent")
-        self.export_btn = self.button("分析并导出", "Analyze and export", self.export, "primary")
-        box.addWidget(self.preview_btn)
-        box.addWidget(self.export_btn)
+        folder = label()
+        folder.setPixmap(glyph("folder", "#637B86", 17))
+        dest = row(folder, self.destination, self.button("更改位置", "Save to…", self.change_folder, "link"))
+        dest.setStretch(1, 1)
+        panel.addLayout(dest)
+        self.preview_btn = self.button("预览当前图", "Preview image", self.preview, "accent", "view")
+        self.export_btn = self.button("分析并导出", "Analyze and export", self.export, "primary", "export")
+        panel.addWidget(self.preview_btn)
+        panel.addWidget(self.export_btn)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "chart"):
+            self._adapt()
+
+    def _adapt(self):
+        self.subtitle.setVisible(self.width() >= 1050)
+        self.news.setVisible(self.width() >= 920)
+        self.settings_layout.setSpacing(max(5, min(12, (self.height() - 600) // 10)))
+        self.panel.layout().setSpacing(7 if self.height() < 690 else 11)
+        for item in (self.chart, self.chart_title, self.chart_rule, self.dimensions):
+            item.setVisible(self.width() >= 1010)
+        self.hint.setVisible(self.width() >= 1080)
 
     @property
     def index(self):
@@ -277,8 +407,9 @@ class MainWindow(QMainWindow):
         for widget, zh, en in self._strings:
             widget.setText(self.t(zh, en))
         self.scale.setPlaceholderText(self.t("输入实测值", "Measured value"))
-        if not self.data:
-            self.files.setItemText(0, self.t("尚未导入图片", "No image selected"))
+        for button, zh, en in self._tips:
+            button.setToolTip(self.t(zh, en))
+            button.setAccessibleName(self.t(zh, en))
         self.cancel_line()
         self.refresh()
         self.ready()
@@ -291,32 +422,48 @@ class MainWindow(QMainWindow):
         if self.data:
             self.note(self.t("当前数据源", "Source") + "  ·  " + self.source.name)
         else:
-            self.note(self.t("所有图像均在本机处理", "All image processing runs on your computer."))
+            self.note(self.t("就绪", "Ready"))
 
     def refresh(self):
         loaded = self.data is not None
         busy = self.worker is not None
         self.progress.setVisible(busy)
-        for b in (self.open_btn, self.folder_btn, self.panel_btn, self.language):
+        if self.dot.property("busy") != busy:
+            self.dot.setProperty("busy", busy)
+            self.dot.style().unpolish(self.dot)
+            self.dot.style().polish(self.dot)
+        for widget in (self.toolbar, self.view_tools, self.results):
+            widget.setVisible(loaded)
+        for b in (self.open_btn, self.folder_btn, self.panel_btn, self.language, self.browse):
             b.setEnabled(not busy)
         self.panel.setEnabled(not busy)
         self.files.setEnabled(loaded and not busy)
         self.back.setEnabled(loaded and not busy and self.index > 0)
         self.next.setEnabled(loaded and not busy and self.index + 1 < len(self.data.entries))
         self.fit_btn.setEnabled(loaded)
-        self.original.setEnabled(not busy and self.analysis is not None)
+        self.original.setEnabled(not busy and self.manual is None)
+        self.segmented.setEnabled(not busy and self.analysis is not None and self.manual is None)
+        if self.analysis is None or self.original.isChecked():
+            self.hint.setText(self.t("滚轮缩放，拖动平移", "Scroll to zoom, drag to pan"))
+        else:
+            self.hint.setText(self.t("点击轮廓内的颗粒可剔除", "Click a particle to exclude it"))
         self.undo_btn.setEnabled(not busy and bool(self.removed.get(self.index)))
-        self.show_output.setEnabled(self.last_result is not None)
+        self.show_output.setVisible(self.last_result is not None)
+        self.lock.setVisible(self.last_result is None)
+        self.privacy.setVisible(self.last_result is None)
+        self.offset_slider.setEnabled(not self.adaptive.isChecked())
         self.offset.setEnabled(not self.adaptive.isChecked())
         multi = loaded and bool(self.data.bars)
+        self.scale.setEnabled(loaded)
         self.scale.setReadOnly(multi)
         for btn in (self.auto, self.manual_btn):
             btn.setEnabled(loaded and not multi)
         if multi:
             self.scale_help.setText(self.t("组合图模式，每个子图独立标定。", "Each panel has its own calibration."))
+        elif loaded and len(self.data.entries) > 1:
+            self.scale_help.setText(self.t("请确认所有图片使用相同比例尺。", "Use one scale for all images in a folder."))
         else:
-            self.scale_help.setText(self.t("批量分析时请确认所有图片的比例尺一致。",
-                                           "Use one scale for all images in a folder."))
+            self.scale_help.setText(self.t("可直接输入比例尺，或用图中标尺标定。", "Enter a scale or use the image’s scale bar."))
         self.preview_btn.setEnabled(loaded)
         self.export_btn.setEnabled(loaded)
         name = str(self.output) if self.output else self.t("默认保存到图片旁", "Beside source")
@@ -430,6 +577,7 @@ class MainWindow(QMainWindow):
             self.files.addItem(f"{i} / {len(data.entries)}    {entry[0]}")
         self.files.blockSignals(False)
         self.scale.clear()
+        self.settings_area.verticalScrollBar().setValue(0)
         self.pages.setCurrentWidget(self.view)
         self.change_image()
         if not data.bars:
@@ -440,6 +588,9 @@ class MainWindow(QMainWindow):
             return
         self.cancel_line()
         self.invalidate()
+        h, w = self.rgb.shape[:2]
+        self.dimensions.setText(f"{w} × {h} px")
+        self.files.setToolTip(self.files.currentText())
         if self.data.bars:
             bar, _ = self.data.bars[self.index]
             self.scale.setText(f"{bar[0] / bar[1]:.10g}")
@@ -451,7 +602,8 @@ class MainWindow(QMainWindow):
 
     def invalidate(self):
         self.analysis = self.overlay = self.filtered = None
-        self.original.setChecked(False)
+        self.original.setChecked(True)
+        self.chart.set_values()
         for value in self.metrics:
             value.setText("—")
         if self.data:
@@ -460,10 +612,12 @@ class MainWindow(QMainWindow):
             self.note(self.t("参数已更新，请重新预览。", "Settings changed. Preview again."))
         self.refresh()
 
-    def show_image(self):
+    def show_image(self, clicked=False):
         if self.data:
             image = self.rgb if self.original.isChecked() or self.overlay is None else self.overlay
             self.view.set_image(image)
+            if clicked:
+                self.refresh()
 
     def detect(self):
         self.cancel_line()
@@ -479,6 +633,7 @@ class MainWindow(QMainWindow):
         self.manual = None
         self.manual_btn.setChecked(False)
         self.view.guide.hide()
+        self.refresh()
         if self.data:
             self.ready()
 
@@ -488,6 +643,7 @@ class MainWindow(QMainWindow):
             self.manual = []
             self.manual_btn.setChecked(True)
             self.original.setChecked(True)
+            self.refresh()
             self.show_image()
             self.note(self.t("点击标尺的两个端点，按 Esc 取消。", "Click both ends of the bar. Esc cancels."))
 
@@ -564,13 +720,15 @@ class MainWindow(QMainWindow):
     def render_preview(self, analysis):
         self.analysis = analysis
         self.filtered, self.overlay, stats, removed = analysis.filtered(self.removed.get(self.index, ()))
-        self.original.setChecked(False)
+        self.segmented.setChecked(True)
+        self.chart.set_values(self.filtered["equivalent_diameter_area"] if stats else None)
         self.show_image()
         self.refresh()
         if stats:
             for i, (widget, value) in enumerate(zip(self.metrics, stats)):
                 widget.setText(str(value) if i == 0 else f"{value:.3f}")
-            self.note(self.t(f"预览完成，已手动剔除 {removed} 个颗粒。", f"Preview ready. Excluded {removed} particles."))
+            self.note(self.t(f"预览完成，已剔除 {removed} 个颗粒。", f"Preview ready. Excluded {removed} particles.")
+                      if removed else self.t("预览完成", "Preview ready"))
         else:
             for widget in self.metrics:
                 widget.setText("—")
@@ -602,6 +760,10 @@ class MainWindow(QMainWindow):
 
 def create_app():
     app = QApplication.instance() or QApplication(sys.argv)
+    if sys.platform == "win32":
+        font = app.font()
+        font.setFamilies(["Segoe UI", "Microsoft YaHei UI"])
+        app.setFont(font)
     app.setApplicationName("Liji")
     app.setApplicationVersion(__version__)
     app.setStyle("Fusion")

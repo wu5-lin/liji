@@ -1,5 +1,24 @@
 # Liji releases · 版本记录
 
+## v0.2.0 · 2026-12-15
+
+### 桌面界面与粒径分布
+
+- 新的拖放首页、图标和参数布局。小窗口也能直接操作预览和导出。
+- 原图和分割图可以一键切换。新增缩放按钮、缩放比例、图片尺寸和阈值滑块，仍可精确输入数值。
+- 预览时显示当前筛选结果的粒径分布，悬停查看各区间颗粒数。剔除、撤销后同步更新，参数变化时清空旧结果。小窗口隐藏分布图，拉宽窗口即可查看。
+- 分割算法和导出格式保持不变。安装版可运行新版安装程序，便携版请解压到新文件夹。无需安装 Python。
+
+### Desktop refresh and size distribution
+
+- Drop files onto a new start screen, switch between the original image and particle outlines, and zoom with buttons or the mouse wheel. The offset slider and numeric input stay in sync.
+- On wider windows, hover over a histogram bar to inspect its diameter range and particle count. Excluding or restoring a particle updates the distribution. Changing settings clears the old preview.
+- The segmentation algorithm and export formats are unchanged. Run the new installer or unpack a portable copy into a new folder. No Python installation is needed.
+
+**下载 / Downloads** · Windows x64 (`Setup.exe` or `portable.zip`), macOS (Apple silicon `arm64` or Intel `x64`), Linux (`x64` or `arm64`). [使用说明](https://github.com/wu5-lin/liji/blob/v0.2.0/README.zh-CN.md) · [Guide](https://github.com/wu5-lin/liji/blob/v0.2.0/README.md)
+
+Windows 版本未做发布者签名，macOS 版本未使用 Developer ID 签名或公证，系统可能提示风险或阻止启动。可用 `SHA256SUMS.txt` 核对下载文件。Windows builds have no publisher signature. Mac builds lack Developer ID signing and notarization. System policies may warn or block launch.
+
 ## v0.1.0 · 2026-12-15
 
 ### 首个桌面版

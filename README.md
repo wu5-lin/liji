@@ -22,7 +22,7 @@ The Windows and macOS builds have no commercial signing certificate or Apple not
 
 1. Drag an image or a folder into Liji. For a composite figure with a separate bar in each panel, choose **Multi-panel** and specify the physical length common to the bars.
 2. Enter your measured µm/px or select **Detect bar** or **Mark ends**. Check the highlighted line and enter the printed length. A folder uses one shared calibration.
-3. Choose **Preview image**. Zoom with the wheel, drag to pan, and click an outlined particle to exclude it. **Undo** reverses an exclusion.
+3. Choose **Preview image**. Switch between **Original** and **Outlines**, zoom with the wheel or the **− / +** buttons, and drag to pan. Click an outlined particle to exclude it. **Undo** restores it. On wider windows, hover over the size distribution to see the diameter range and particle count in each bin. The histogram and percentiles reflect the particles currently included. After adjusting the filters, preview again.
 4. Choose **Analyze and export**, then **Show results**. Each run creates a new timestamped subfolder of `Liji-results/` beside the input or in your chosen destination. CSV headers record the version and build revision.
 
 ## Install from source
