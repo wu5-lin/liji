@@ -82,18 +82,57 @@ def test_gui_manual_calibration_and_exclusion(tmp_path, monkeypatch):
         window.preview_btn.click()
         wait()
         assert len(window.filtered) == 8
+        assert window.segmented.isChecked()
+        assert sum(window.chart.counts) == len(window.filtered)
+        window.original.click()
+        window.click_view(100, 120)
+        assert len(window.filtered) == 8
+        window.segmented.click()
         window.click_view(100, 120)
         assert len(window.filtered) == 7
+        assert sum(window.chart.counts) == 7
         window.undo_btn.click()
         assert len(window.filtered) == 8
+        assert sum(window.chart.counts) == 8
+        before = window.view.transform().m11()
+        window.zoom_in.click()
+        assert window.view.transform().m11() > before
+        window.fit_btn.click()
+        assert not window.zoom_out.isEnabled()
         window.switch_language()
         assert window.metrics[0].text() == "8"
         window.min_d.setValue(2.0)
         assert window.analysis is None
+        assert not len(window.chart.counts)
+        assert window.original.isChecked() and not window.segmented.isEnabled()
         assert window.metrics[0].text() == "—"
         window.load(path)
         wait()
         assert not window.scale.text()
+    finally:
+        window.close()
+
+
+def test_desktop_controls_and_empty_canvas():
+    app = create_app()
+    window = MainWindow(test=True)
+    try:
+        assert window.results.isHidden() and window.toolbar.isHidden()
+        assert window.offset_slider.value() == window.offset.value() == 0
+        window.offset_slider.setValue(-23)
+        assert window.offset.value() == -23
+        window.offset.setValue(19)
+        assert window.offset_slider.value() == 19
+        window.adaptive.setChecked(True)
+        assert not window.offset.isEnabled() and not window.offset_slider.isEnabled()
+        window.adaptive.setChecked(False)
+        assert window.offset_slider.isEnabled()
+        for width, height in ((920, 645), (1200, 790)):
+            window.resize(width, height)
+            window.switch_language()
+            app.processEvents()
+            assert not window.grab().isNull()
+            assert window.export_btn.isVisibleTo(window)
     finally:
         window.close()
 
