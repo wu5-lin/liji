@@ -26,6 +26,8 @@ class BatchSettings:
     drop_border: bool = True
     cal_rel_unc: float = 0.015
     removed: tuple = ()
+    panel_bar: tuple | None = None  # physical length, pixel width, row, left, right
+    panel_bbox: tuple | None = None
 
     def __post_init__(self):
         if not isfinite(self.scaling) or self.scaling <= 0:
@@ -44,6 +46,16 @@ class BatchSettings:
                               use_adaptive=self.adaptive)
         return cv.split_connected(mask, use_watershed=self.watershed,
                                   fill_holes=not self.adaptive)
+
+    def analyze_image(self, gray):
+        """Share panel masking, segmentation and measurement between preview and export."""
+        if self.panel_bar:
+            from figure_panels import apply_valid_mask, build_valid_mask
+            _, width, row, left, right = self.panel_bar
+            bar = dict(row=row, left=left, right=right, width_px=width)
+            gray = apply_valid_mask(gray, build_valid_mask(*gray.shape, bar))
+        labels = self.segment(cv.preprocess(gray))
+        return labels, self.measure(gray, labels)
 
     def measure(self, gray, labels):
         # 在昂贵的形状测量前跳过过小颗粒，保留其余候选，供预览重复筛选。
@@ -84,8 +96,7 @@ def apply_point_removals(df, keep, pts):
 def _export_entry(staged, entry, settings, mode, log):
     stem, rgb, source, panel = entry
     gray = cv.to_grayscale(rgb)
-    labels = settings.segment(cv.preprocess(gray))
-    candidates = settings.measure(gray, labels)
+    labels, candidates = settings.analyze_image(gray)
     df, keep, n_removed = settings.select(candidates, labels)
     if df.empty:
         if n_removed:
@@ -104,7 +115,10 @@ def _export_entry(staged, entry, settings, mode, log):
                   entry=stem)
     if panel is not None:
         params["panel_index"] = panel
-    if mode == "batch_gui":
+    if settings.panel_bar:
+        params.update(bar_length_um=settings.panel_bar[0], bar_width_px=settings.panel_bar[1],
+                      panel_bbox=settings.panel_bbox)
+    if mode in ("batch_gui", "desktop"):
         params["n_manual_removals"] = n_removed
         if settings.removed:
             params["removal_points_rc"] = settings.removed
@@ -116,7 +130,8 @@ def _export_entry(staged, entry, settings, mode, log):
     return df["equivalent_diameter_area"].to_numpy(dtype=float), ann
 
 
-def run_batch(folder, jobs, *, mode, cols=2, single=False, progress=print, log=print):
+def run_batch(folder, jobs, *, mode, cols=2, single=False, progress=print, log=print,
+              new_output=None):
     """jobs 为 (图片条目, BatchSettings) 的序列。无有效颗粒时保留上次结果。"""
     if cols < 1:
         raise ValueError("组合图列数必须大于 0")
@@ -148,5 +163,11 @@ def run_batch(folder, jobs, *, mode, cols=2, single=False, progress=print, log=p
             log("\n========== 批量汇总 ==========\n" + summary.to_string(index=False))
             log(f"平均 D50: {summary['D50 (um)'].mean():.3f} um")
             log(f"平均 CV : {summary['CV (%)'].mean():.1f} %")
-        prepare_results_dir(folder, staged=staged, full_batch=not single)
+        if new_output is None:
+            prepare_results_dir(folder, staged=staged, full_batch=not single)
+        else:
+            # Desktop exports always go to a new run directory on the same volume.
+            if new_output.parent != Path(folder) or new_output.exists():
+                raise FileExistsError(new_output)
+            staged.rename(new_output)
     return len(datas)

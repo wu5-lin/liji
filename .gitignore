@@ -1,11 +1,15 @@
 # Python
 .venv/
+.venv-build/
+build/
+dist/
 __pycache__/
 *.pyc
 *.pyo
 
 # 运行产物
 NP-SAM_results/
+Liji-results/
 .liji-export-*/
 *_figure_results/
 batch_config.json

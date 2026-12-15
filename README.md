@@ -1,14 +1,33 @@
 # liji · Particle size analysis for SEM images
 
-[简体中文](README.zh-CN.md) · [MIT license](LICENSE) · [Tests](https://github.com/wu5-lin/liji/actions/workflows/test.yml) · [Report an issue](https://github.com/wu5-lin/liji/issues)
+[Download desktop app](https://github.com/wu5-lin/liji/releases/latest) · [简体中文](README.zh-CN.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE) · [Report an issue](https://github.com/wu5-lin/liji/issues)
 
 **liji** measures particle sizes in scanning electron microscope (SEM) images on your computer. You can review particle outlines in a desktop window, process a folder from the command line, or analyze individual panels in a composite figure.
 
 For each detected particle, liji measures the diameter of a circle with the same projected area. It exports the measurements, segmentation labels and annotated images together so you can check which particles contributed to each distribution.
 
-## Install
+## Desktop app
 
-Use Python 3.12. The [test workflow](.github/workflows/test.yml) runs on Windows and Ubuntu. The desktop interface uses PyQt6. Interface labels and most console messages are in Chinese.
+Download the [latest release](https://github.com/wu5-lin/liji/releases/latest). No separate Python installation is needed.
+
+| Platform | Download | Launch |
+| --- | --- | --- |
+| Windows x64 | `Windows-x64-Setup.exe` or `Windows-x64-portable.zip` | Run the installer or extract the entire ZIP and open `Liji.exe`. Keep the adjacent `_internal` folder. |
+| macOS | `macOS-arm64.zip` for Apple silicon or `macOS-x64.zip` for Intel | Extract the ZIP and open `Liji.app`. |
+| Linux | `Linux-x64.tar.gz` or `Linux-arm64.tar.gz` | Extract the folder and launch `Liji`. Builds target Ubuntu 22.04 x64 and 24.04 ARM64. |
+
+The Windows and macOS builds have no commercial signing certificate or Apple notarization. System policies may warn or block launch. The release includes SHA-256 checksums.
+
+![English desktop preview on a synthetic grain test image](docs/desktop-en.png)
+
+1. Drag an image or a folder into Liji. For a composite figure with a separate bar in each panel, choose **Multi-panel** and specify the physical length common to the bars.
+2. Enter your measured µm/px or select **Detect bar** or **Mark ends**. Check the highlighted line and enter the printed length. A folder uses one shared calibration.
+3. Choose **Preview image**. Zoom with the wheel, drag to pan, and click an outlined particle to exclude it. **Undo** reverses an exclusion.
+4. Choose **Analyze and export**, then **Show results**. Each run creates a new timestamped subfolder of `Liji-results/` beside the input or in your chosen destination. CSV headers record the version and build revision.
+
+## Install from source
+
+Use Python 3.12 and a fresh virtual environment. The desktop app uses PySide6 and offers English and Chinese. The legacy command-line prompts and plots may contain Chinese text.
 
 ```sh
 git clone https://github.com/wu5-lin/liji.git
@@ -20,6 +39,7 @@ Activate the environment in **Windows PowerShell** with `.\.venv\Scripts\Activat
 
 ```sh
 python -m pip install -r requirements.txt
+python core/desktop.py
 ```
 
 ## Try a sample
@@ -62,7 +82,7 @@ The default segmentation uses a global Otsu threshold with hysteresis and a wate
 
 Inspect the overlay before interpreting the size distribution. By default, the size filter keeps diameters from 0.5 to 20 µm and excludes particles touching the image boundary. Adjust `--min-d`, `--max-d` and `--keep-border` to match your measurement protocol.
 
-Single-image and folder exports go to `NP-SAM_results/` beside the input. Composite figures use `<name>_figure_results/`.
+The command-line tools write single-image and folder exports to `NP-SAM_results/` beside the input. Composite figures use `<name>_figure_results/`.
 
 | Output | Contents |
 | --- | --- |
@@ -71,7 +91,7 @@ Single-image and folder exports go to `NP-SAM_results/` beside the input. Compos
 | `original/`, `overlay/`, `histogram/` | Grayscale inputs, particle outlines and size distributions |
 | `summary_stats.csv` | Per-image counts, D10, D50, D90, mean, standard deviation and other statistics for a batch |
 
-A full batch run replaces matching outputs. Back up earlier versions before rerunning if you need them. Exporting a single image from the batch interface leaves the batch summary unchanged.
+A full legacy batch run replaces matching outputs. Back up earlier versions before rerunning if you need them. The desktop app uses separate run directories.
 
 ## Test and contribute
 
@@ -86,4 +106,4 @@ The tests use synthetic images and temporary directories. They cover segmentatio
 
 ## License
 
-The project code is available under the [MIT license](LICENSE). Third-party dependencies retain their own licenses. Review [Riverbank's PyQt licensing information](https://riverbankcomputing.com/software) before distributing a packaged desktop application.
+The project code is available under the [MIT license](LICENSE). See [third-party notices](tools/THIRD_PARTY.md) for bundled libraries and [release instructions](docs/RELEASING.md) for maintainers.
