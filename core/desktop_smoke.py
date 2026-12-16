@@ -65,6 +65,21 @@ def run(app, window, report):
             assert (out / "summary_stats.csv").is_file()
             assert (out / "combined_figure.pdf").is_file()
             assert (out / "combined_sem_figure.tiff").is_file()
+            window.roi_btn.click()
+            window.click_view(30, 30)
+            window.click_view(90, 90)
+            window.roi_preview.click()
+            wait()
+            roi = window.roi.result
+            assert roi.valid_px == 3600 and len(roi.diameters) == 1
+            assert roi.target_px == image.crop((30, 30, 90, 90)).histogram()[205]
+            window.roi_export.click()
+            wait()
+            with (window.last_result / "roi.csv").open(encoding="utf-8-sig") as f:
+                record = next(csv.DictReader(f))
+                assert int(record["target_px"]) == roi.target_px
+            with Image.open(window.last_result / "target.png") as mask:
+                assert mask.histogram()[255] == roi.target_px
             result.update(ok=True, commit=get_git_commit())
     except Exception:
         result.update(error=traceback.format_exc(), details=window.errors)

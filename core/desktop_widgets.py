@@ -66,9 +66,11 @@ class ImageView(QGraphicsView):
             if not points:
                 continue
             path = [transform.map(QPointF(x, y)) for x, y in points]
-            if mark and mark.kind == "area":
+            if mark and mark.kind in ("area", "roi", "exclude"):
                 path.append(path[0])
             color = QColor("#6BF4DC" if mark else "#FFCD58")
+            if mark and mark.kind in ("roi", "exclude"):
+                color = QColor("#FFCD58" if mark.kind == "roi" else "#FF866D")
             ink = QColor("#122F39")
             if len(path) > 1:
                 for shade, width in ((ink, 4), (color, 2)):
@@ -78,7 +80,7 @@ class ImageView(QGraphicsView):
             painter.setBrush(color)
             for point in path[:len(points)]:
                 painter.drawEllipse(point, 3.5, 3.5)
-            if mark:
+            if mark and mark.kind not in ("roi", "exclude"):
                 text = str(index)
                 width = max(20, painter.fontMetrics().horizontalAdvance(text)+8)
                 badge = QRectF(path[0].x()+5, path[0].y()-24, width, 20)
