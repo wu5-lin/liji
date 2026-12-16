@@ -1,7 +1,10 @@
 """Analysis tasks used by the desktop application. No UI access from this module."""
 from dataclasses import dataclass, replace
+import csv
 from datetime import datetime
+import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 from PIL import Image
@@ -12,6 +15,8 @@ from batch_pipeline import BatchSettings, run_batch
 from figure_panels import detect_panels
 from sci_figures import annotate_overlay
 from select_scalebar import detect_scalebar_auto
+from liji_version import __version__
+from provenance import get_git_commit, sha1_of_file
 
 
 @dataclass
@@ -31,6 +36,12 @@ class Dataset:
             bar, bounds = self.bars[index]
             extra = dict(scaling=bar[0] / bar[1], panel_bar=bar, panel_bbox=bounds)
         return BatchSettings(**{**common, **extra}, removed=tuple(removals.get(index, ())))
+
+    def scale_for(self, index, fallback):
+        if not self.bars:
+            return fallback
+        bar, _ = self.bars[index]
+        return bar[0] / bar[1]
 
 
 def file_state(path):
@@ -107,3 +118,43 @@ def export(data, settings, output, report):
     if not count:
         raise ValueError("没有符合条件的颗粒，请检查参数 / No particles passed the filters.")
     return destination, count, warnings
+
+
+def export_measurements(data, records, scale, output):
+    """Export completed geometry only. Pixel coordinates are local to the panel."""
+    data.validate()
+    base = Path(output) / "Liji-results"
+    base.mkdir(parents=True, exist_ok=True)
+    destination = base / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    hashes = {}
+    count = 0
+    with TemporaryDirectory(dir=base, prefix=".liji-export-") as tmp:
+        staged = Path(tmp)
+        with (staged / "measurements.csv").open("x", encoding="utf-8-sig", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(("source", "source_sha1", "panel_index", "panel_bbox_r0_r1_c0_c1",
+                             "width_px", "height_px", "id", "kind", "points_xy_px", "raw_value",
+                             "raw_unit", "um_per_px", "value", "unit", "liji_version", "git_commit"))
+            for i in sorted(records):
+                if not records[i]:
+                    continue
+                _, rgb, path, panel = data.entries[i]
+                if path not in hashes:
+                    hashes[path] = sha1_of_file(path)
+                    if hashes[path] == "n/a":
+                        raise OSError(path.name)
+                bounds = json.dumps(list(map(int, data.bars[i][1]))) if data.bars else ""
+                factor = data.scale_for(i, scale)
+                name = path.name
+                if name.lstrip().startswith(("=", "+", "-", "@")):
+                    name = "'" + name
+                for n, item in enumerate(records[i], 1):
+                    writer.writerow((name, hashes[path], panel, bounds, rgb.shape[1], rgb.shape[0],
+                                     n, item.kind, json.dumps(item.points), *item.reading(),
+                                     factor, *item.reading(factor), __version__, get_git_commit()))
+                    count += 1
+        if not count:
+            raise ValueError("没有测量记录 / No measurements")
+        data.validate()
+        staged.rename(destination)
+    return destination, count
