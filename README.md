@@ -2,7 +2,7 @@
 
 [Download desktop app](https://github.com/wu5-lin/liji/releases/latest) · [简体中文](README.zh-CN.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE) · [Report an issue](https://github.com/wu5-lin/liji/issues)
 
-**liji** measures particle sizes in scanning electron microscope (SEM) images on your computer. You can review particle outlines in a desktop window, process a folder from the command line, or analyze individual panels in a composite figure.
+**liji** measures particle size, local area fraction and feature width in scanning electron microscope (SEM) images on your computer. You can review particle outlines in a desktop window, process a folder from the command line, or analyze individual panels in a composite figure.
 
 For each detected particle, liji measures the diameter of a circle with the same projected area. It exports the measurements, segmentation labels and annotated images together so you can check which particles contributed to each distribution.
 
@@ -41,6 +41,19 @@ Calibration is optional. Physical area equals pixel count times the squared scal
 - `roi.csv` records source hash, selection, exclusions, threshold, pixel counts, areas, diameter percentiles and target counts at ±1 gray level (clamped).
 - `components.csv` contains per-component area and a boundary flag. Truncated diameters are blank.
 - Count white pixels in `target.png` and divide by white pixels in `valid.png` to reproduce the fraction. Inspect `overlay.png` for alignment.
+
+## Crack width, coating thickness and fibre diameter
+
+![Parallel sections on a synthetic fibre fixture. Values are for demonstration only.](docs/width-en.png)
+
+1. Choose **Measure → Width**. Click flat background on either side of one bright or dark band. Cross at a right angle and place the midpoint inside the band. Allow at least 8 px in total and over 2 px of background at each end.
+2. The default is five parallel lines spaced 4 px apart. Choose 1, 3, 5, 7 or 9 lines and set the spacing for the next group. Try one line on a curved feature. Calibration converts pixels to µm.
+3. Check the detected edges. Gold marks the centre span, teal marks other accepted spans and red dashes show rejected lines. Click a width record to view its centre trace. Hover for individual widths, exclusions and sample standard deviation. Undo and repeat if the edges miss the intended boundaries.
+4. **Export CSV** writes the arithmetic mean of accepted widths, counts and sample standard deviation to `measurements.csv`. Standard deviation stays blank for one accepted line. Join `width_profiles.csv` by source, panel and ID for the search lines, crossings, intensities, thresholds and widths. Rejected lines have a reason and no width.
+
+Pixel centres start at (0.5, 0.5). Bilinear sampling at intervals of at most 0.25 px preserves native unsigned 16-bit grayscale input. The target reference is the median within 0.5 px of the midpoint. Each background uses the median within 2 px of its endpoint. Each edge is a linearly interpolated crossing halfway between the target and its own background level. Each side needs at least four native gray levels of contrast and at least four times its background standard deviation.
+
+An invalid centre line gives no measurement. Out-of-image lines, ambiguous crossings and widths below 2 px are rejected. Other lines must match the centre polarity. Interpolation adds no optical resolution. Tilt, blur, texture and overlap can bias the projected width. Only interpret it as thickness or diameter with appropriate section geometry. Sample variation across lines does not quantify instrument uncertainty. Validate against an independent known dimension.
 
 ## Measure a feature by hand
 

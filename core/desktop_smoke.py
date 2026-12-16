@@ -24,6 +24,7 @@ def run(app, window, report):
 
     try:
         from PIL import Image, ImageDraw
+        from desktop_jobs import open_data
         from provenance import read_result_csv, get_git_commit
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
@@ -35,21 +36,29 @@ def run(app, window, report):
             for suffix in (".bmp", ".tif", ".jpg"):
                 check = folder / ("format" + suffix)
                 image.save(check)
-                with Image.open(check) as opened:
-                    opened.load()
-                    assert opened.size == image.size
+                assert open_data(check).gray_for(0).shape == (240, 320)
             window.load(path)
             wait()
             window.geometry_btn.click()
             window.click_view(60, 60)
             window.click_view(140, 60)
             assert window.measure.current[0].reading() == (80, "px")
+            window.measure.tools["width"].click()
+            window.measure.lines.setCurrentIndex(0)
+            window.click_view(30.5, 60.5)
+            window.click_view(90.5, 60.5)
+            assert window.measure.current[1].raw == 25
+            assert not window.grab().isNull()
             window.scale.setText("0.1")
             window.measure_export.click()
             wait()
             with (window.last_result / "measurements.csv").open(encoding="utf-8-sig") as f:
-                row = next(csv.DictReader(f))
+                row, width = csv.DictReader(f)
                 assert row["unit"] == "µm" and float(row["value"]) == 8
+                assert width["kind"] == "width" and float(width["value"]) == 2.5
+            with (window.last_result / "width_profiles.csv").open(encoding="utf-8-sig") as f:
+                line = next(csv.DictReader(f))
+                assert json.loads(line["edges_xy_px"]) == [[48, 60.5], [73, 60.5]]
             window.grains_btn.click()
             window.preview_btn.click()
             wait()

@@ -136,9 +136,7 @@ def analyze(gray, region, scale=None, annotation=None, rgb=None):
 def preview(data, index, region, scale):
     data.validate()
     _, rgb, _, _ = data.entries[index]
-    gray = data.native_gray.get(index)
-    if gray is None:
-        gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    gray = data.gray_for(index)
     mask = None
     if region.mask_panel and data.bars:
         from figure_panels import build_valid_mask
