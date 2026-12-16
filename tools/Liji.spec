@@ -26,8 +26,9 @@ a = Analysis([str(root / "core" / "desktop.py")], pathex=[str(root / "core")],
              hooksconfig={"matplotlib": {"backends": ["Agg", "PDF"]}},
              excludes=["tkinter", "PyQt5", "PyQt6", "PySide2", "IPython", "pytest",
                        "PIL.AvifImagePlugin", "PIL._avif",
-                       "skimage.restoration", "skimage.filters", "skimage.transform",
-                       "skimage.metrics", "skimage.io", "skimage.draw"])
+                       # Morphology loads draw and filters._rank_order at runtime.
+                       "skimage.restoration", "skimage.filters.rank", "skimage.transform",
+                       "skimage.metrics", "skimage.io"])
 
 # The desktop uses a raster QWidget viewport and processes still images only.
 # Keep Qt's platform plugins, OpenCV's image codecs and the scientific stack.
