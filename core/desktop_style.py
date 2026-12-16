@@ -78,6 +78,9 @@ QFrame#rule, QFrame#divider { background: #E3EBEF; border: none; }
 QFrame#rule { max-height: 1px; min-height: 1px; }
 QFrame#divider { max-width: 1px; min-width: 1px; }
 QScrollArea#settings, QWidget#controls { background: transparent; border: none; }
+QListWidget#measurements { background: #F6FAFA; border: 1px solid #DAE8E7;
+                          border-radius: 9px; color: #135C56; padding: 4px; }
+QListWidget#measurements::item { padding: 6px 8px; }
 QScrollBar:vertical { width: 6px; background: transparent; }
 QScrollBar::handle:vertical { background: #C4D2D9; border-radius: 3px; min-height: 24px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }

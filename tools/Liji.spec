@@ -24,7 +24,22 @@ a = Analysis([str(root / "core" / "desktop.py")], pathex=[str(root / "core")],
              hiddenimports=["matplotlib.backends.backend_pdf", "skimage.measure._regionprops",
                             "skimage.measure._label", "skimage.feature.peak"],
              hooksconfig={"matplotlib": {"backends": ["Agg", "PDF"]}},
-             excludes=["tkinter", "PyQt5", "PyQt6", "PySide2", "IPython", "pytest"])
+             excludes=["tkinter", "PyQt5", "PyQt6", "PySide2", "IPython", "pytest",
+                       "PIL.AvifImagePlugin", "PIL._avif"])
+
+# The desktop uses a raster QWidget viewport and processes still images only.
+# Keep Qt's platform plugins, OpenCV's image codecs and the scientific stack.
+def desktop_file(entry):
+    path = Path(entry[0].replace("\\", "/"))
+    if path.match("cv2/opencv_videoio_ffmpeg*.dll") or path.match("PySide6/opengl32sw.dll"):
+        return False
+    if path.match("PySide6/translations/*.qm"):
+        return path.stem.startswith(("qt_zh", "qt_en", "qtbase_zh", "qtbase_en"))
+    return True
+
+
+a.binaries = [item for item in a.binaries if desktop_file(item)]
+a.datas = [item for item in a.datas if desktop_file(item)]
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="Liji", console=False, upx=False,
           icon=icon if sys.platform in ("darwin", "win32") else None, version=version)

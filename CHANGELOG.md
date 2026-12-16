@@ -1,5 +1,23 @@
 # Liji releases · 版本记录
 
+## v0.3.0 · 2026-12-16
+
+### 几何测量与桌面包精简
+
+- 选择“几何测量”，可在图上量两点距离、三点夹角和多边形面积。支持撤销、逐图记录和独立导出 CSV。保留原有粒径分析流程。
+- 未标定时长度和面积保留像素单位。标定后按原始坐标换算。请核对标尺、成像角度和像素比例，使用独立的已知尺寸检查准确度。
+- 精简未使用的视频解码、AVIF、软件 OpenGL 和其他语言资源。继续支持 PNG、JPEG、TIFF 和 BMP 输入，保留论文图表导出。
+
+### Manual measurements and smaller desktop packages
+
+- Choose **Measure** to record distances, angles and polygon areas without segmentation. Undo points, review numbered overlays and export measurements with coordinates and calibration to CSV.
+- Uncalibrated distances and areas stay in pixels. Check calibrated results against an independent reference. The particle analysis algorithm is unchanged.
+- Removed unused desktop components while retaining PNG, JPEG, TIFF and BMP input and publication figure exports.
+
+**下载 / Downloads** · Windows x64 (`Setup.exe` or `portable.zip`), macOS (Apple silicon `arm64` or Intel `x64`), Linux (`x64` or `arm64`). [使用说明](https://github.com/wu5-lin/liji/blob/v0.3.0/README.zh-CN.md) · [Guide](https://github.com/wu5-lin/liji/blob/v0.3.0/README.md)
+
+安装版运行新版安装程序，便携版请解压到新目录。Windows 无发布者签名，macOS 无 Developer ID 签名和公证，系统可能提示或阻止启动。Run the installer or unpack into a new folder. Windows builds are unsigned. macOS builds lack Developer ID signing and notarization. Check downloads against `SHA256SUMS.txt`.
+
 ## v0.2.0 · 2026-12-15
 
 ### 桌面界面与粒径分布

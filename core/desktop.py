@@ -17,10 +17,11 @@ from PySide6.QtWidgets import (
 from desktop_art import INK, TEAL, glyph, icon, import_art
 from desktop_widgets import DiameterInput, Distribution, DropZone, ImageView, OffsetInput, Option, mark
 from desktop_style import STYLE
+from desktop_measure import MeasurePanel
 from liji_version import __version__
 
 RELEASES = "https://github.com/wu5-lin/liji/releases"
-FILTER = "SEM (*.png *.jpg *.jpeg *.tif *.tiff *.bmp *.PNG *.JPG *.JPEG *.TIF *.TIFF *.BMP)"
+FILTER = "Images (*.png *.jpg *.jpeg *.tif *.tiff *.bmp *.PNG *.JPG *.JPEG *.TIF *.TIFF *.BMP)"
 
 
 class Worker(QThread):
@@ -177,7 +178,7 @@ class MainWindow(QMainWindow):
         logo.setPixmap(pix)
         version = label(f"v{__version__}", "version")
         version.setFixedHeight(23)
-        self.subtitle = self.title("SEM 粒径分析", "SEM particle sizing", "muted")
+        self.subtitle = self.title("图像测量", "Image measurement", "muted")
         self.open_btn = self.button("打开图片", "Open image", self.choose_image, "nav", "image")
         self.folder_btn = self.button("批量文件夹", "Open folder", self.choose_folder, "nav", "folder")
         self.panel_btn = self.button("组合图", "Multi-panel", lambda: self.choose_image(True), "nav", "panels")
@@ -247,8 +248,9 @@ class MainWindow(QMainWindow):
         self.hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.undo_btn = self.button("撤销剔除", "Undo", self.undo, "small", "undo")
+        self.measure_undo = self.button("撤销", "Undo", self.undo, "small", "undo")
         hint_row = row(self.zoom_out, self.ratio, self.zoom_in, divider(18),
-                       self.fit_btn, self.hint, self.undo_btn)
+                       self.fit_btn, self.hint, self.undo_btn, self.measure_undo)
         hint_row.setStretch(5, 1)
         strip.addLayout(hint_row)
         area.addWidget(self.view_tools)
@@ -299,6 +301,16 @@ class MainWindow(QMainWindow):
         self.panel, panel = card(padding=18)
         self.panel.setFixedWidth(332)
         body.addWidget(self.panel)
+        switch, tabs = card("switch", 3)
+        self.grains_btn = self.button("粒径分析", "Particles", self.switch_mode, "tab")
+        self.geometry_btn = self.button("几何测量", "Measure", self.switch_mode, "tab")
+        modes = QButtonGroup(self)
+        for button in (self.grains_btn, self.geometry_btn):
+            button.setCheckable(True)
+            modes.addButton(button)
+        self.grains_btn.setChecked(True)
+        tabs.addLayout(row(self.grains_btn, self.geometry_btn))
+        panel.addWidget(switch)
         self.settings_area = QScrollArea(objectName="settings")
         self.settings_area.setWidgetResizable(True)
         self.settings_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -312,7 +324,7 @@ class MainWindow(QMainWindow):
         box.addLayout(self._section("比例尺标定", "Calibration", "ruler"))
         self.scale = QLineEdit()
         self.scale.setPlaceholderText(self.t("输入实测值", "Measured value"))
-        self.scale.textChanged.connect(self.invalidate)
+        self.scale.textChanged.connect(self.calibration_changed)
         box.addLayout(row(self.scale, label("µm / px", "muted")))
         self.auto = self.button("识别标尺", "Detect bar", self.detect, "", "detect")
         self.manual_btn = self.button("标记两端", "Mark ends", self.mark_line, "", "mark")
@@ -321,9 +333,16 @@ class MainWindow(QMainWindow):
         self.scale_help = label("", "muted")
         self.scale_help.setWordWrap(True)
         box.addWidget(self.scale_help)
-        box.addSpacing(2)
         box.addWidget(QFrame(objectName="rule"))
-        box.addSpacing(1)
+        self.measure = MeasurePanel(self)
+        box.addWidget(self.measure)
+        self.filters = QWidget()
+        box.addWidget(self.filters)
+        box.addStretch()
+        box = QVBoxLayout(self.filters)
+        self.filter_layout = box
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(12)
         box.addLayout(self._section("颗粒筛选", "Particle filters", "sliders"))
         fields = QGridLayout()
         fields.setHorizontalSpacing(12)
@@ -364,7 +383,6 @@ class MainWindow(QMainWindow):
             control.toggled.connect(self.invalidate)
             checks.addWidget(control, idx // 2, idx % 2)
         box.addLayout(checks)
-        box.addStretch()
         panel.addWidget(QFrame(objectName="rule"))
         self.destination = label("", "muted")
         self.destination.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
@@ -377,6 +395,19 @@ class MainWindow(QMainWindow):
         self.export_btn = self.button("分析并导出", "Analyze and export", self.export, "primary", "export")
         panel.addWidget(self.preview_btn)
         panel.addWidget(self.export_btn)
+        self.measure_export = self.button("导出测量 CSV", "Export CSV", self.measure.export, "primary", "export")
+        panel.addWidget(self.measure_export)
+
+    def switch_mode(self):
+        self.cancel_line()
+        self.settings_area.verticalScrollBar().setValue(0)
+        if self.data:
+            if self.geometry_btn.isChecked():
+                self.original.setChecked(True)
+            elif self.analysis is not None:
+                self.segmented.setChecked(True)
+            self.show_image()
+        self.refresh()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -386,11 +417,20 @@ class MainWindow(QMainWindow):
     def _adapt(self):
         self.subtitle.setVisible(self.width() >= 1050)
         self.news.setVisible(self.width() >= 920)
-        self.settings_layout.setSpacing(max(5, min(12, (self.height() - 600) // 10)))
+        spacing = max(4, min(12, (self.height() - 610) // 11))
+        self.settings_layout.setSpacing(spacing)
+        self.filter_layout.setSpacing(spacing)
         self.panel.layout().setSpacing(7 if self.height() < 690 else 11)
+        self._adapt_help()
         for item in (self.chart, self.chart_title, self.chart_rule, self.dimensions):
             item.setVisible(self.width() >= 1010)
         self.hint.setVisible(self.width() >= 1080)
+
+    def _adapt_help(self):
+        shared = self.data and (self.data.bars or len(self.data.entries) > 1)
+        self.scale_help.setVisible(self.height() >= 680 or self.geometry_btn.isChecked() or bool(shared))
+        self.measure.history.setMaximumHeight(max(88, min(140, self.height() - 635)))
+        self.measure.layout().setSpacing(5 if self.height() < 690 else 10)
 
     @property
     def index(self):
@@ -432,7 +472,7 @@ class MainWindow(QMainWindow):
             self.dot.setProperty("busy", busy)
             self.dot.style().unpolish(self.dot)
             self.dot.style().polish(self.dot)
-        for widget in (self.toolbar, self.view_tools, self.results):
+        for widget in (self.toolbar, self.view_tools):
             widget.setVisible(loaded)
         for b in (self.open_btn, self.folder_btn, self.panel_btn, self.language, self.browse):
             b.setEnabled(not busy)
@@ -469,6 +509,8 @@ class MainWindow(QMainWindow):
         name = str(self.output) if self.output else self.t("默认保存到图片旁", "Beside source")
         self.destination.setToolTip(name)
         self.destination.setText(self.destination.fontMetrics().elidedText(name, Qt.TextElideMode.ElideMiddle, 165))
+        self.measure.refresh()
+        self._adapt_help()
 
     def error(self, message, detail=""):
         self.errors.append(detail or message)
@@ -508,8 +550,17 @@ class MainWindow(QMainWindow):
         if self.worker:
             event.ignore()
             self.note(self.t("请等待当前任务完成后再关闭窗口。", "Wait for the current task before closing."))
+        elif not self.allow_discard():
+            event.ignore()
         else:
             super().closeEvent(event)
+
+    def allow_discard(self):
+        if self.test or not (self.measure.dirty or self.measure.pending):
+            return True
+        prompt = self.t("还有未导出的几何测量，确定放弃吗？", "Discard unexported measurements?")
+        choices = QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+        return QMessageBox.question(self, "Liji", prompt, choices, QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes
 
     def dragEnterEvent(self, event):
         urls = event.mimeData().urls()
@@ -559,7 +610,7 @@ class MainWindow(QMainWindow):
             self.refresh()
 
     def load(self, path, length=None):
-        if self.worker:
+        if self.worker or not self.allow_discard():
             return
         if self.removed and any(self.removed.values()) and not self.test:
             if QMessageBox.question(self, "Liji", self.t("切换图片会清除当前剔除记录，是否继续？",
@@ -571,6 +622,7 @@ class MainWindow(QMainWindow):
         self.source, self.data = path, data
         self.last_result = None
         self.removed.clear()
+        self.measure.clear()
         self.files.blockSignals(True)
         self.files.clear()
         for i, entry in enumerate(data.entries, 1):
@@ -580,7 +632,7 @@ class MainWindow(QMainWindow):
         self.settings_area.verticalScrollBar().setValue(0)
         self.pages.setCurrentWidget(self.view)
         self.change_image()
-        if not data.bars:
+        if not data.bars and self.grains_btn.isChecked():
             self.note(self.t("请先输入比例尺，或通过标尺校准。", "Enter µm/px or calibrate using a scale bar."))
 
     def change_image(self):
@@ -609,8 +661,16 @@ class MainWindow(QMainWindow):
         if self.data:
             self.view.guide.hide()
             self.show_image()
-            self.note(self.t("参数已更新，请重新预览。", "Settings changed. Preview again."))
+            if self.geometry_btn.isChecked():
+                self.ready()
+            else:
+                self.note(self.t("参数已更新，请重新预览。", "Settings changed. Preview again."))
         self.refresh()
+
+    def calibration_changed(self):
+        if self.data and not self.data.bars and any(self.measure.records.values()):
+            self.measure.dirty = True
+        self.invalidate()
 
     def show_image(self, clicked=False):
         if self.data:
@@ -631,6 +691,7 @@ class MainWindow(QMainWindow):
 
     def cancel_line(self):
         self.manual = None
+        self.measure.pending.clear()
         self.manual_btn.setChecked(False)
         self.view.guide.hide()
         self.refresh()
@@ -675,6 +736,9 @@ class MainWindow(QMainWindow):
                 self.cancel_line()
                 self.set_distance(start, (x, y))
             return
+        if self.geometry_btn.isChecked() and self.data:
+            self.measure.click(x, y)
+            return
         if self.analysis is None or self.original.isChecked() or self.filtered.empty:
             return
         r, c = int(y), int(x)
@@ -687,6 +751,9 @@ class MainWindow(QMainWindow):
             self.render_preview(self.analysis)
 
     def undo(self):
+        if self.geometry_btn.isChecked() and not self.worker:
+            self.measure.undo()
+            return
         if self.worker or not self.removed.get(self.index):
             return
         self.removed[self.index].pop()
@@ -710,6 +777,10 @@ class MainWindow(QMainWindow):
 
     def preview(self):
         if self.worker or not self.data:
+            return
+        if self.geometry_btn.isChecked():
+            if self.measure.kind == "area" and len(self.measure.pending) >= 3:
+                self.measure.finish()
             return
         settings = self.settings([self.index])
         if settings:

@@ -1,5 +1,6 @@
 """Exercise the real packaged GUI and numerical pipeline without a display or user files."""
 import json
+import csv
 from pathlib import Path
 import tempfile
 import time
@@ -31,9 +32,25 @@ def run(app, window, report):
             for x, y in [(60, 60), (140, 60), (240, 110), (90, 160)]:
                 ImageDraw.Draw(image).ellipse((x - 12, y - 12, x + 12, y + 12), fill=205)
             image.save(path)
+            for suffix in (".bmp", ".tif", ".jpg"):
+                check = folder / ("format" + suffix)
+                image.save(check)
+                with Image.open(check) as opened:
+                    opened.load()
+                    assert opened.size == image.size
             window.load(path)
             wait()
+            window.geometry_btn.click()
+            window.click_view(60, 60)
+            window.click_view(140, 60)
+            assert window.measure.current[0].reading() == (80, "px")
             window.scale.setText("0.1")
+            window.measure_export.click()
+            wait()
+            with (window.last_result / "measurements.csv").open(encoding="utf-8-sig") as f:
+                row = next(csv.DictReader(f))
+                assert row["unit"] == "µm" and float(row["value"]) == 8
+            window.grains_btn.click()
             window.preview_btn.click()
             wait()
             assert len(window.filtered) == 4
@@ -42,9 +59,9 @@ def run(app, window, report):
             window.export_btn.click()
             wait()
             out = window.last_result
-            csv = out / "data" / (path.stem + ".csv")
-            assert len(read_result_csv(csv)) == 3
-            assert f"# liji_version: {__version__}" in csv.read_text(encoding="utf-8-sig")
+            table = out / "data" / (path.stem + ".csv")
+            assert len(read_result_csv(table)) == 3
+            assert f"# liji_version: {__version__}" in table.read_text(encoding="utf-8-sig")
             assert (out / "summary_stats.csv").is_file()
             assert (out / "combined_figure.pdf").is_file()
             assert (out / "combined_sem_figure.tiff").is_file()

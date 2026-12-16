@@ -1,4 +1,4 @@
-# liji · Particle size analysis for SEM images
+# liji · SEM particle analysis and 2D image measurement
 
 [Download desktop app](https://github.com/wu5-lin/liji/releases/latest) · [简体中文](README.zh-CN.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE) · [Report an issue](https://github.com/wu5-lin/liji/issues)
 
@@ -24,6 +24,18 @@ The Windows and macOS builds have no commercial signing certificate or Apple not
 2. Enter your measured µm/px or select **Detect bar** or **Mark ends**. Check the highlighted line and enter the printed length. A folder uses one shared calibration.
 3. Choose **Preview image**. Switch between **Original** and **Outlines**, zoom with the wheel or the **− / +** buttons, and drag to pan. Click an outlined particle to exclude it. **Undo** restores it. On wider windows, hover over the size distribution to see the diameter range and particle count in each bin. The histogram and percentiles reflect the particles currently included. After adjusting the filters, preview again.
 4. Choose **Analyze and export**, then **Show results**. Each run creates a new timestamped subfolder of `Liji-results/` beside the input or in your chosen destination. CSV headers record the version and build revision.
+
+## Measure a feature by hand
+
+Choose **Measure** to work directly on an image without particle segmentation. Use **Length** for two endpoints, **Angle** for three points with the vertex second, or **Area** to trace a boundary in order and click **Close polygon**. Undo removes the last point or completed measurement. Esc cancels an unfinished shape.
+
+![Geometry tools on the synthetic test fixture](docs/measure-en.png)
+
+With an empty calibration field, length and area use px and px². Setting or correcting the scale recalculates readings in µm and µm². Angles are in degrees. Only group images that share a scale into a folder. Multi-panel images use each panel’s detected scale.
+
+**Export CSV** saves completed measurements across the open images to a new `Liji-results/<timestamp>/measurements.csv`. It records the source hash, image dimensions, panel bounds, original (x, y) points, raw readings, scale, units and build version. The origin is the top left of the image or cropped panel, with x increasing right and y down. Export before opening a different dataset.
+
+For measurements such as coating thickness, pore cross-sectional area or track spacing, use a reference in the same plane, equal x/y pixel pitch and an undistorted view. Verify against a separate known dimension. Zoom helps place points but adds no resolution. These are 2D projections. No depth or volume is inferred.
 
 ## Install from source
 

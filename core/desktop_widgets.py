@@ -47,6 +47,44 @@ class ImageView(QGraphicsView):
         self.setAcceptDrops(False)
         self._press = None
         self._zoom = 0
+        self._marks = self._pending = ()
+
+    def set_marks(self, marks, pending):
+        self._marks, self._pending = tuple(marks), tuple(pending)
+        self.viewport().update()
+
+    def drawForeground(self, painter, rect):
+        """Map image coordinates into the viewport, keeping line weights and IDs readable."""
+        if not (self._marks or self._pending):
+            return
+        transform = painter.worldTransform()
+        painter.save()
+        painter.resetTransform()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        for index, mark in enumerate((*self._marks, None), 1):
+            points = mark.points if mark else self._pending
+            if not points:
+                continue
+            path = [transform.map(QPointF(x, y)) for x, y in points]
+            if mark and mark.kind == "area":
+                path.append(path[0])
+            color = QColor("#6BF4DC" if mark else "#FFCD58")
+            ink = QColor("#122F39")
+            if len(path) > 1:
+                for shade, width in ((ink, 4), (color, 2)):
+                    painter.setPen(QPen(shade, width))
+                    painter.drawPolyline(path)
+            painter.setPen(QPen(ink, 1.5))
+            painter.setBrush(color)
+            for point in path[:len(points)]:
+                painter.drawEllipse(point, 3.5, 3.5)
+            if mark:
+                text = str(index)
+                width = max(20, painter.fontMetrics().horizontalAdvance(text)+8)
+                badge = QRectF(path[0].x()+5, path[0].y()-24, width, 20)
+                painter.drawRoundedRect(badge, 6, 6)
+                painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, text)
+        painter.restore()
 
     def set_image(self, pixels, reset=False):
         h, w = pixels.shape[:2]
@@ -94,7 +132,7 @@ class ImageView(QGraphicsView):
         super().mouseReleaseEvent(event)
         pos = event.position()
         if self._press is not None and (pos - self._press).manhattanLength() < 4:
-            p = self.mapToScene(pos.toPoint())
+            p = self.viewportTransform().inverted()[0].map(pos)
             if self.photo.boundingRect().contains(p):
                 self.clicked.emit(p.x(), p.y())
         self._press = None
