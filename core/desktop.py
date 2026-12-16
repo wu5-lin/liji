@@ -18,6 +18,7 @@ from desktop_art import INK, TEAL, glyph, icon, import_art
 from desktop_widgets import DiameterInput, Distribution, DropZone, ImageView, OffsetInput, Option, mark
 from desktop_style import STYLE
 from desktop_measure import MeasurePanel
+from desktop_roi import RoiPanel
 from liji_version import __version__
 
 RELEASES = "https://github.com/wu5-lin/liji/releases"
@@ -249,12 +250,25 @@ class MainWindow(QMainWindow):
         self.hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.undo_btn = self.button("撤销剔除", "Undo", self.undo, "small", "undo")
         self.measure_undo = self.button("撤销", "Undo", self.undo, "small", "undo")
+        self.roi_undo = self.button("撤销", "Undo", self.undo, "small", "undo")
         hint_row = row(self.zoom_out, self.ratio, self.zoom_in, divider(18),
-                       self.fit_btn, self.hint, self.undo_btn, self.measure_undo)
+                       self.fit_btn, self.hint, self.undo_btn, self.measure_undo, self.roi_undo)
         hint_row.setStretch(5, 1)
         strip.addLayout(hint_row)
         area.addWidget(self.view_tools)
         self._results(column)
+        self.roi_stats, stats = card("results", 14)
+        grid = QGridLayout()
+        self.roi_values = []
+        for col, (zh, en) in enumerate((("面积占比", "Area fraction"), ("目标像素", "Target px"),
+                                         ("有效像素", "Valid px"), ("完整连通域", "Interior count"))):
+            grid.addWidget(self.title(zh, en, "caption"), 0, col)
+            value = label("—", "count" if col == 0 else "metric")
+            self.roi_values.append(value)
+            grid.addWidget(value, 1, col)
+            grid.setColumnStretch(col, 1)
+        stats.addLayout(grid)
+        column.addWidget(self.roi_stats)
 
     def zoom_updated(self, percent, step):
         self.ratio.setText(f"{percent}%")
@@ -304,12 +318,15 @@ class MainWindow(QMainWindow):
         switch, tabs = card("switch", 3)
         self.grains_btn = self.button("粒径分析", "Particles", self.switch_mode, "tab")
         self.geometry_btn = self.button("几何测量", "Measure", self.switch_mode, "tab")
+        self.roi_btn = self.button("ROI", "ROI", self.switch_mode, "tab")
+        self._tips.append((self.roi_btn, "局部分析与面积占比", "Local analysis and area fraction"))
+        self.roi_btn.setToolTip(self.t(*self._tips[-1][1:]))
         modes = QButtonGroup(self)
-        for button in (self.grains_btn, self.geometry_btn):
+        for button in (self.grains_btn, self.geometry_btn, self.roi_btn):
             button.setCheckable(True)
             modes.addButton(button)
         self.grains_btn.setChecked(True)
-        tabs.addLayout(row(self.grains_btn, self.geometry_btn))
+        tabs.addLayout(row(self.grains_btn, self.geometry_btn, self.roi_btn))
         panel.addWidget(switch)
         self.settings_area = QScrollArea(objectName="settings")
         self.settings_area.setWidgetResizable(True)
@@ -336,6 +353,8 @@ class MainWindow(QMainWindow):
         box.addWidget(QFrame(objectName="rule"))
         self.measure = MeasurePanel(self)
         box.addWidget(self.measure)
+        self.roi = RoiPanel(self)
+        box.addWidget(self.roi)
         self.filters = QWidget()
         box.addWidget(self.filters)
         box.addStretch()
@@ -397,12 +416,18 @@ class MainWindow(QMainWindow):
         panel.addWidget(self.export_btn)
         self.measure_export = self.button("导出测量 CSV", "Export CSV", self.measure.export, "primary", "export")
         panel.addWidget(self.measure_export)
+        self.roi_preview = self.button("预览面积占比", "Preview ROI", self.preview, "accent", "view")
+        self.roi_export = self.button("导出当前 ROI", "Export current ROI", self.roi.export, "primary", "export")
+        panel.addWidget(self.roi_preview)
+        panel.addWidget(self.roi_export)
 
     def switch_mode(self):
         self.cancel_line()
         self.settings_area.verticalScrollBar().setValue(0)
         if self.data:
-            if self.geometry_btn.isChecked():
+            if self.roi_btn.isChecked() and self.roi.result is not None:
+                self.segmented.setChecked(True)
+            elif not self.grains_btn.isChecked():
                 self.original.setChecked(True)
             elif self.analysis is not None:
                 self.segmented.setChecked(True)
@@ -431,6 +456,7 @@ class MainWindow(QMainWindow):
         self.scale_help.setVisible(self.height() >= 680 or self.geometry_btn.isChecked() or bool(shared))
         self.measure.history.setMaximumHeight(max(88, min(140, self.height() - 635)))
         self.measure.layout().setSpacing(5 if self.height() < 690 else 10)
+        self.roi.layout().setSpacing(4 if self.height() < 700 else 10)
 
     @property
     def index(self):
@@ -510,6 +536,7 @@ class MainWindow(QMainWindow):
         self.destination.setToolTip(name)
         self.destination.setText(self.destination.fontMetrics().elidedText(name, Qt.TextElideMode.ElideMiddle, 165))
         self.measure.refresh()
+        self.roi.refresh()
         self._adapt_help()
 
     def error(self, message, detail=""):
@@ -623,6 +650,9 @@ class MainWindow(QMainWindow):
         self.last_result = None
         self.removed.clear()
         self.measure.clear()
+        self.roi.history.clear()
+        self.roi.result = None
+        self.roi.pending.clear()
         self.files.blockSignals(True)
         self.files.clear()
         for i, entry in enumerate(data.entries, 1):
@@ -654,6 +684,7 @@ class MainWindow(QMainWindow):
 
     def invalidate(self):
         self.analysis = self.overlay = self.filtered = None
+        self.roi.result = None
         self.original.setChecked(True)
         self.chart.set_values()
         for value in self.metrics:
@@ -661,7 +692,7 @@ class MainWindow(QMainWindow):
         if self.data:
             self.view.guide.hide()
             self.show_image()
-            if self.geometry_btn.isChecked():
+            if not self.grains_btn.isChecked():
                 self.ready()
             else:
                 self.note(self.t("参数已更新，请重新预览。", "Settings changed. Preview again."))
@@ -674,7 +705,10 @@ class MainWindow(QMainWindow):
 
     def show_image(self, clicked=False):
         if self.data:
-            image = self.rgb if self.original.isChecked() or self.overlay is None else self.overlay
+            overlay = self.overlay
+            if self.roi_btn.isChecked():
+                overlay = self.roi.result.overlay if self.roi.result is not None else None
+            image = self.rgb if self.original.isChecked() or overlay is None else overlay
             self.view.set_image(image)
             if clicked:
                 self.refresh()
@@ -692,6 +726,7 @@ class MainWindow(QMainWindow):
     def cancel_line(self):
         self.manual = None
         self.measure.pending.clear()
+        self.roi.pending.clear()
         self.manual_btn.setChecked(False)
         self.view.guide.hide()
         self.refresh()
@@ -736,6 +771,9 @@ class MainWindow(QMainWindow):
                 self.cancel_line()
                 self.set_distance(start, (x, y))
             return
+        if self.roi_btn.isChecked() and self.data:
+            self.roi.click(x, y)
+            return
         if self.geometry_btn.isChecked() and self.data:
             self.measure.click(x, y)
             return
@@ -751,6 +789,9 @@ class MainWindow(QMainWindow):
             self.render_preview(self.analysis)
 
     def undo(self):
+        if self.roi_btn.isChecked() and not self.worker:
+            self.roi.undo()
+            return
         if self.geometry_btn.isChecked() and not self.worker:
             self.measure.undo()
             return
@@ -777,6 +818,9 @@ class MainWindow(QMainWindow):
 
     def preview(self):
         if self.worker or not self.data:
+            return
+        if self.roi_btn.isChecked():
+            self.roi.preview()
             return
         if self.geometry_btn.isChecked():
             if self.measure.kind == "area" and len(self.measure.pending) >= 3:

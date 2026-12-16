@@ -25,6 +25,23 @@ The Windows and macOS builds have no commercial signing certificate or Apple not
 3. Choose **Preview image**. Switch between **Original** and **Outlines**, zoom with the wheel or the **− / +** buttons, and drag to pan. Click an outlined particle to exclude it. **Undo** restores it. On wider windows, hover over the size distribution to see the diameter range and particle count in each bin. The histogram and percentiles reflect the particles currently included. After adjusting the filters, preview again.
 4. Choose **Analyze and export**, then **Show results**. Each run creates a new timestamped subfolder of `Liji-results/` beside the input or in your chosen destination. CSV headers record the version and build revision.
 
+## Analyze a region of interest
+
+![Polygon ROI on a synthetic test image. Teal marks the target pixels.](docs/roi-en.png)
+
+1. Choose **ROI**. Use the whole image, click opposite corners for a rectangle or mark vertices in order and close the polygon. Each image keeps a separate selection. Drawing a new one replaces its exclusions. Undo reverses the last edit and Esc cancels unfinished input.
+2. Use **Exclude** to mask labels and scale bars. Multiple boxes may overlap. Multi-panel mode can also exclude the top 16% and the scale-bar annotation rectangle in each panel. Check this mask against the image.
+3. Choose **Preview ROI** and inspect the teal overlay against the original. Otsu uses only valid pixels. For a uniform field, choose a manual threshold. Light targets have gray level > threshold. Dark targets have gray level ≤ threshold.
+4. **Export current ROI** saves the preview to a new `Liji-results/<timestamp>-ROI/` folder. Export each result you want to keep before moving on. Preview again after changes.
+
+Area fraction is 100 × target pixels / valid pixels. Pixel centres are sampled on the original grid with half-open scanlines (left and top included). No blurring, hole filling or watershed is applied. Ordinary RGB input is converted to 8-bit gray. Single-channel unsigned 16-bit PNG/TIFF samples retain their original values for ROI analysis. The display is stretched separately. Convert signed or floating-point data to an explicit unsigned intensity range before import.
+
+Calibration is optional. Physical area equals pixel count times the squared scale. Objects intersecting a boundary contribute only their pixels inside the valid region. Size percentiles use complete eight-connected components only. Connected objects count as one, independent of the particle tab's filters. Check the overlay and threshold sensitivity before interpreting a 2D area fraction.
+
+- `roi.csv` records source hash, selection, exclusions, threshold, pixel counts, areas, diameter percentiles and target counts at ±1 gray level (clamped).
+- `components.csv` contains per-component area and a boundary flag. Truncated diameters are blank.
+- Count white pixels in `target.png` and divide by white pixels in `valid.png` to reproduce the fraction. Inspect `overlay.png` for alignment.
+
 ## Measure a feature by hand
 
 Choose **Measure** to work directly on an image without particle segmentation. Use **Length** for two endpoints, **Angle** for three points with the vertex second, or **Area** to trace a boundary in order and click **Close polygon**. Undo removes the last point or completed measurement. Esc cancels an unfinished shape.

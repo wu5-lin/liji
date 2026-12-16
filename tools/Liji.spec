@@ -25,7 +25,9 @@ a = Analysis([str(root / "core" / "desktop.py")], pathex=[str(root / "core")],
                             "skimage.measure._label", "skimage.feature.peak"],
              hooksconfig={"matplotlib": {"backends": ["Agg", "PDF"]}},
              excludes=["tkinter", "PyQt5", "PyQt6", "PySide2", "IPython", "pytest",
-                       "PIL.AvifImagePlugin", "PIL._avif"])
+                       "PIL.AvifImagePlugin", "PIL._avif",
+                       "skimage.restoration", "skimage.filters", "skimage.transform",
+                       "skimage.metrics", "skimage.io", "skimage.draw"])
 
 # The desktop uses a raster QWidget viewport and processes still images only.
 # Keep Qt's platform plugins, OpenCV's image codecs and the scientific stack.
@@ -35,6 +37,12 @@ def desktop_file(entry):
         return False
     if path.match("PySide6/translations/*.qm"):
         return path.stem.startswith(("qt_zh", "qt_en", "qtbase_zh", "qtbase_en"))
+    if "matplotlib/mpl-data/sample_data/" in path.as_posix():
+        return False
+    # This application opens web links in the system browser. No Qt TLS backend.
+    if sys.platform == "win32" and (path.match("PySide6/plugins/tls/*.dll")
+                                    or path.name.lower() in {"libssl-3.dll", "libcrypto-3.dll"}):
+        return False
     return True
 
 

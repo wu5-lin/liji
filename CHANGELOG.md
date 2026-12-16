@@ -1,5 +1,24 @@
 # Liji releases · 版本记录
 
+## v0.4.0 · 2026-12-16
+
+### ROI 局部分析与二维面积占比
+
+- 在 **ROI** 页按两个对角点画矩形，沿边界画多边形，或直接使用全图。用排除框去掉标尺和文字。各图独立保留选区，导出针对当前图。
+- 在有效选区计算 Otsu 阈值，或手动设置灰度阈值并切换明暗。面积占比无需比例尺。触边目标只计选区内面积，局部等效粒径只统计不触边的连通域。
+- ROI 支持原始无符号 16 位单通道 PNG 和 TIFF 灰度。导出包含阈值、原图哈希、有效像素、目标像素、面积占比、连通域统计及可复核的掩膜。
+- 精简未使用的图像处理模块、示例数据和 Windows Qt 网络组件，调整 Windows 安装包压缩设置。
+
+### Regions of interest and 2D area fraction
+
+- Select a rectangle, a polygon or the full field. Exclude labels or scale bars, preview light or dark targets, and export the current ROI as two tables, two binary masks and an overlay.
+- Automatic thresholding uses only valid pixels. ROI analysis preserves unsigned 16-bit grayscale samples. Boundary objects contribute clipped area but do not enter the size distribution.
+- Reduced bundled dependencies and tuned Windows installer compression.
+
+**下载 / Downloads** · Windows x64 (`Setup.exe` or `portable.zip`), macOS (Apple silicon `arm64` or Intel `x64`), Linux (`x64` or `arm64`). [使用说明](https://github.com/wu5-lin/liji/blob/v0.4.0/README.zh-CN.md) · [Guide](https://github.com/wu5-lin/liji/blob/v0.4.0/README.md)
+
+安装版运行新版安装程序，便携版请解压到新目录。Windows 无发布者签名，macOS 无 Developer ID 签名和公证，系统可能提示或阻止启动。Run the installer or unpack into a new folder. Windows builds are unsigned. macOS builds lack Developer ID signing and notarization. Check downloads against `SHA256SUMS.txt`.
+
 ## v0.3.0 · 2026-12-16
 
 ### 几何测量与桌面包精简

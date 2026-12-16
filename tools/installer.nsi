@@ -5,6 +5,7 @@ OutFile "${ROOT}\dist\packages\${NAME}-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\Liji"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
+SetCompressorDictSize 32
 Icon "${ROOT}\build\Liji.ico"
 UninstallIcon "${ROOT}\build\Liji.ico"
 VIProductVersion "${VERSION}.0"

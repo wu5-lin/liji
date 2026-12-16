@@ -131,7 +131,7 @@ def get_inputs(args):
     return folder, scaling, max_d
 
 
-def collect_entries(folder):
+def collect_entries(folder, *, reader=None, bounds=None):
     """按文件名扫描并切分组合图，提前检查跨格式、子图和精修文件名冲突。"""
     from sci_figures import split_composite
     exts = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp"}
@@ -150,12 +150,17 @@ def collect_entries(folder):
         entries.append((stem, pixels, src, panel))
 
     for f in files:
-        with Image.open(f) as im:
-            rgb = np.array(im.convert("RGB"))
+        if reader is None:
+            with Image.open(f) as im:
+                rgb = np.array(im.convert("RGB"))
+        else:
+            rgb = reader(f)
         panels = split_composite(rgb)
         if len(panels) > 1:
             print(f"组合图 {f.name}: 检测到 {len(panels)} 个子图，自动切分。")
             for i, (r0, r1, c0, c1) in enumerate(panels):
+                if bounds is not None:
+                    bounds[len(entries)] = (r0, r1, c0, c1)
                 add(f"{f.stem}_p{i + 1}", rgb[r0:r1, c0:c1].copy(), f, i + 1)
         else:
             add(f.stem, rgb, f)

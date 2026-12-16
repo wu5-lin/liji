@@ -1,5 +1,5 @@
 """Analysis tasks used by the desktop application. No UI access from this module."""
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 import csv
 from datetime import datetime
 import json
@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import numpy as np
+import cv2
 from PIL import Image
 
 import particle_analysis_cv as cv
@@ -17,6 +18,7 @@ from sci_figures import annotate_overlay
 from select_scalebar import detect_scalebar_auto
 from liji_version import __version__
 from provenance import get_git_commit, sha1_of_file
+import roi_analysis
 
 
 @dataclass
@@ -24,6 +26,8 @@ class Dataset:
     entries: list
     bars: list
     fingerprints: dict
+    native_gray: dict = field(default_factory=dict)
+    bounds: dict = field(default_factory=dict)
 
     def validate(self):
         for path, fingerprint in self.fingerprints.items():
@@ -52,15 +56,26 @@ def file_state(path):
 def open_data(path, panel_length=None):
     path = Path(path)
     bars = []
+    originals, bounds = {}, {}
+
+    def read_image(source):
+        with Image.open(source) as im:
+            if im.mode.startswith("I;16"):
+                gray = originals[source] = np.array(im, dtype=np.uint16)
+                display = cv2.normalize(gray, None, 0, 255, cv2.NORM_MINMAX, cv2.CV_8U)
+                return cv2.cvtColor(display, cv2.COLOR_GRAY2RGB)
+            if im.mode in ("I", "F"):
+                raise ValueError("请使用无符号 8 或 16 位灰度图 / Use unsigned 8-bit or 16-bit grayscale")
+            return np.array(im.convert("RGB"))
+
     if path.is_dir():
         snapshots = {p: file_state(p) for p in path.iterdir() if p.is_file()}
-        entries = collect_entries(path)
+        entries = collect_entries(path, reader=read_image, bounds=bounds)
         if not entries:
             raise ValueError("文件夹内没有支持的图片 / No supported images in this folder")
     else:
         snapshots = {path: file_state(path)}
-        with Image.open(path) as im:
-            rgb = np.array(im.convert("RGB"))
+        rgb = read_image(path)
         entries = [(path.stem, rgb, path, None)]
         if panel_length is not None:
             gray = cv.to_grayscale(rgb)
@@ -71,8 +86,16 @@ def open_data(path, panel_length=None):
                 if not bar or bar["width_px"] <= 0:
                     raise ValueError(f"子图 {i} 未找到标尺，请单独标定 / No scale bar in panel {i}")
                 bars.append(((panel_length, bar["width_px"], bar["row"], bar["left"], bar["right"]), box))
+                bounds[len(entries)] = box
                 entries.append((f"{path.stem}_p{i}", rgb[r0:r1, c0:c1].copy(), path, i))
-    data = Dataset(entries, bars, {entry[2]: snapshots[entry[2]] for entry in entries})
+    data = Dataset(entries, bars, {entry[2]: snapshots[entry[2]] for entry in entries}, bounds=bounds)
+    for i, (_, _, source, _) in enumerate(entries):
+        if source in originals:
+            gray = originals[source]
+            if i in bounds:
+                r0, r1, c0, c1 = bounds[i]
+                gray = gray[r0:r1, c0:c1]
+            data.native_gray[i] = gray
     data.validate()
     return data
 
