@@ -47,6 +47,12 @@ class Dataset:
         bar, _ = self.bars[index]
         return bar[0] / bar[1]
 
+    def gray_for(self, index):
+        """Use native 16-bit measurements even when the viewport is stretched."""
+        if index in self.native_gray:
+            return self.native_gray[index]
+        return cv.to_grayscale(self.entries[index][1])
+
 
 def file_state(path):
     st = path.stat()
@@ -143,6 +149,22 @@ def export(data, settings, output, report):
     return destination, count, warnings
 
 
+def _write_sections(staged, groups):
+    with (staged / "width_profiles.csv").open("x", encoding="utf-8-sig", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(("source", "source_sha1", "panel_index", "id", "offset_px",
+                         "search_xy_px", "edges_xy_px", "gray_bits", "start_gray", "center_gray",
+                         "end_gray", "start_threshold", "end_threshold", "rejection",
+                         "width_px", "um_per_px", "width_um"))
+        for name, digest, panel, n, item, factor in groups:
+            for line in item.sections:
+                width = line.width
+                writer.writerow((name, digest, panel, n, line.offset, json.dumps(line.search),
+                                 json.dumps(line.edges) if line.edges else "", item.bit_depth,
+                                 *(line.levels or (None,) * 3), *(line.thresholds or (None,) * 2),
+                                 line.reason, width, factor, width * factor if width and factor else None))
+
+
 def export_measurements(data, records, scale, output):
     """Export completed geometry only. Pixel coordinates are local to the panel."""
     data.validate()
@@ -150,6 +172,7 @@ def export_measurements(data, records, scale, output):
     base.mkdir(parents=True, exist_ok=True)
     destination = base / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     hashes = {}
+    groups = []
     count = 0
     with TemporaryDirectory(dir=base, prefix=".liji-export-") as tmp:
         staged = Path(tmp)
@@ -157,7 +180,8 @@ def export_measurements(data, records, scale, output):
             writer = csv.writer(stream)
             writer.writerow(("source", "source_sha1", "panel_index", "panel_bbox_r0_r1_c0_c1",
                              "width_px", "height_px", "id", "kind", "points_xy_px", "raw_value",
-                             "raw_unit", "um_per_px", "value", "unit", "liji_version", "git_commit"))
+                             "raw_unit", "um_per_px", "value", "unit", "liji_version", "git_commit",
+                             "sections_valid", "sections_total", "sample_sd_px", "sample_sd_um"))
             for i in sorted(records):
                 if not records[i]:
                     continue
@@ -166,18 +190,26 @@ def export_measurements(data, records, scale, output):
                     hashes[path] = sha1_of_file(path)
                     if hashes[path] == "n/a":
                         raise OSError(path.name)
-                bounds = json.dumps(list(map(int, data.bars[i][1]))) if data.bars else ""
+                box = data.bars[i][1] if data.bars else data.bounds.get(i)
+                bounds = json.dumps(list(map(int, box))) if box is not None else ""
                 factor = data.scale_for(i, scale)
                 name = path.name
                 if name.lstrip().startswith(("=", "+", "-", "@")):
                     name = "'" + name
                 for n, item in enumerate(records[i], 1):
+                    stats = (None,) * 4
+                    if item.kind == "width":
+                        groups.append((name, hashes[path], panel, n, item, factor))
+                        sd_um = item.sd * factor if factor and item.sd is not None else None
+                        stats = item.accepted, len(item.sections), item.sd, sd_um
                     writer.writerow((name, hashes[path], panel, bounds, rgb.shape[1], rgb.shape[0],
                                      n, item.kind, json.dumps(item.points), *item.reading(),
-                                     factor, *item.reading(factor), __version__, get_git_commit()))
+                                     factor, *item.reading(factor), __version__, get_git_commit(), *stats))
                     count += 1
         if not count:
             raise ValueError("没有测量记录 / No measurements")
+        if groups:
+            _write_sections(staged, groups)
         data.validate()
         staged.rename(destination)
     return destination, count

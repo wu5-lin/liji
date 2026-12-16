@@ -65,10 +65,26 @@ class ImageView(QGraphicsView):
             points = mark.points if mark else self._pending
             if not points:
                 continue
+            width_mark = mark and mark.kind == "width"
+            if width_mark:
+                points = mark.center.edges
+                for line in mark.sections:
+                    if not line.offset:
+                        continue
+                    ends = line.edges or line.search
+                    a, b = (transform.map(QPointF(x, y)) for x, y in ends)
+                    if line.edges:
+                        painter.setPen(QPen(QColor("#123A43"), 3))
+                        painter.drawLine(a, b)
+                        painter.setPen(QPen(QColor("#6BF4DC"), 1.5))
+                        painter.drawLine(a, b)
+                    else:
+                        painter.setPen(QPen(QColor("#FF866D"), 1.5, Qt.PenStyle.DashLine))
+                        painter.drawLine(a, b)
             path = [transform.map(QPointF(x, y)) for x, y in points]
             if mark and mark.kind in ("area", "roi", "exclude"):
                 path.append(path[0])
-            color = QColor("#6BF4DC" if mark else "#FFCD58")
+            color = QColor("#6BF4DC" if mark and not width_mark else "#FFCD58")
             if mark and mark.kind in ("roi", "exclude"):
                 color = QColor("#FFCD58" if mark.kind == "roi" else "#FF866D")
             ink = QColor("#122F39")
@@ -195,6 +211,36 @@ class Option(QCheckBox):
                 p.setPen(QPen(QColor("white"), 1.9, Qt.PenStyle.SolidLine,
                               Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
                 stroke(p, (-4, 0, -1, 3, 5, -3))
+
+
+class ProfilePlot(QWidget):
+    """Intensity along the centre search line with the detected span highlighted."""
+    def __init__(self):
+        super().__init__()
+        self.setFixedHeight(58)
+        self.record = None
+
+    def paintEvent(self, event):
+        from math import dist
+        item = self.record
+        if item is None:
+            return
+        values = item.trace
+        low, high = min(values), max(values)
+        w, h = self.width() - 16, self.height() - 16
+        ends = [8 + w * dist(item.points[0], p) / dist(*item.points) for p in item.center.edges]
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#F2F7F8"))
+            p.drawRoundedRect(QRectF(self.rect()), 7, 7)
+            p.fillRect(QRectF(ends[0], 0, ends[1]-ends[0], self.height()), QColor("#D4F0EA"))
+            p.setPen(QPen(QColor(TEAL), 1.5))
+            p.drawPolyline([QPointF(8 + i * w / (len(values)-1), 8 + (high-v) * h / (high-low))
+                            for i, v in enumerate(values)])
+            p.setPen(QPen(QColor("#B8750B"), 1.5, Qt.PenStyle.DashLine))
+            for x in ends:
+                p.drawLine(QPointF(x, 0), QPointF(x, self.height()))
 
 
 class Distribution(QWidget):

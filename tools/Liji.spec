@@ -40,6 +40,14 @@ def desktop_file(entry):
         return path.stem.startswith(("qt_zh", "qt_en", "qtbase_zh", "qtbase_en"))
     if "matplotlib/mpl-data/sample_data/" in path.as_posix():
         return False
+    # The Windows viewport uses the standard raster platform. Pillow decodes
+    # input, and Qt receives RGB buffers directly, including for JPEG and TIFF.
+    if sys.platform == "win32" and (
+        path.match("PySide6/plugins/platforms/qdirect2d.dll") or
+        (path.match("PySide6/plugins/imageformats/*.dll") and
+         path.stem.lower() in {"qjpeg", "qtga", "qtiff", "qwbmp", "qwebp"})
+    ):
+        return False
     # This application opens web links in the system browser. No Qt TLS backend.
     if sys.platform == "win32" and (path.match("PySide6/plugins/tls/*.dll")
                                     or path.name.lower() in {"libssl-3.dll", "libcrypto-3.dll"}):

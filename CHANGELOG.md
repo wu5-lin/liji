@@ -1,5 +1,25 @@
 # Liji releases · 版本记录
 
+## v0.5.0 · 2026-12-16
+
+### 截面测宽
+
+- 在 **几何测量 → 测宽** 点击单条裂纹、涂层或纤维两侧的背景。可用 1 至 9 条奇数条平行截线测量局部投影宽度。未标定时使用像素。
+- 查看中心线灰度曲线与边界，复核有效截线、平均值和样本标准差。支持原始 16 位灰度。导出增加逐线明细 `width_profiles.csv`，保留剔除原因。
+- 仅适用于可分辨的单条明带或暗带。请垂直取线并用已知尺寸样品验证。中心线不合格时不生成读数。
+- Windows 包精简了重复的图片解码插件和备用渲染插件。
+
+### Transverse width measurements
+
+- In **Measure → Width**, click across a crack, layer or fibre. Inspect the centre intensity trace and check the detected edges on up to nine parallel lines.
+- Review the mean, sample standard deviation and accepted count. Export per-line crossings, thresholds and exclusions in `width_profiles.csv`. Native unsigned 16-bit grayscale is supported.
+- Use one distinct band and cross it at a right angle. Check projected widths against a known dimension. An invalid centre line produces no reading.
+- Trimmed duplicate image decoders and an alternate rendering plugin from Windows builds.
+
+**下载 / Downloads** · Windows x64 (`Setup.exe` or `portable.zip`), macOS (Apple silicon `arm64` or Intel `x64`), Linux (`x64` or `arm64`). [使用说明](https://github.com/wu5-lin/liji/blob/v0.5.0/README.zh-CN.md) · [Guide](https://github.com/wu5-lin/liji/blob/v0.5.0/README.md)
+
+安装版运行新版安装程序，便携版请解压到新目录。Windows 无发布者签名，macOS 无 Developer ID 签名和公证，系统可能提示或阻止启动。Run the installer or unpack into a new folder. Windows builds are unsigned. macOS builds lack Developer ID signing and notarization. Check downloads against `SHA256SUMS.txt`.
+
 ## v0.4.0 · 2026-12-16
 
 ### ROI 局部分析与二维面积占比

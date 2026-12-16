@@ -346,6 +346,8 @@ class MainWindow(QMainWindow):
         self.auto = self.button("识别标尺", "Detect bar", self.detect, "", "detect")
         self.manual_btn = self.button("标记两端", "Mark ends", self.mark_line, "", "mark")
         self.manual_btn.setCheckable(True)
+        for button in (self.auto, self.manual_btn):
+            button.setMinimumWidth(1)
         box.addLayout(row(self.auto, self.manual_btn))
         self.scale_help = label("", "muted")
         self.scale_help.setWordWrap(True)
