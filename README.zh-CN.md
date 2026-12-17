@@ -1,5 +1,7 @@
 # liji · SEM 粒径分析与二维图像测量
 
+[项目官网](https://lw.jalen.ccwu.cc/liji/) · [代码签名政策 / Code signing policy](CODE_SIGNING.md) · [隐私声明](PRIVACY.md) · [安全报告](SECURITY.md) · [参与贡献](CONTRIBUTING.md) · [行为准则](CODE_OF_CONDUCT.md) · [使用支持](SUPPORT.md)
+
 [下载桌面版](https://github.com/wu5-lin/liji/releases/latest) · [English](README.md) · [版本记录](CHANGELOG.md) · [MIT License](LICENSE) · [反馈问题](https://github.com/wu5-lin/liji/issues)
 
 liji 在本地处理扫描电镜图像，支持颗粒分割、ROI 面积占比、截面测宽和几何测量。可交互标定、批量处理、剔除误检并导出论文插图。颗粒测量结果写入 CSV，分割标签保存为 NPZ。
