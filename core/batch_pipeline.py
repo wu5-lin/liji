@@ -28,6 +28,8 @@ class BatchSettings:
     removed: tuple = ()
     panel_bar: tuple | None = None  # physical length, pixel width, row, left, right
     panel_bbox: tuple | None = None
+    edits: tuple = ()
+    base_digest: str = ""
 
     def __post_init__(self):
         if not isfinite(self.scaling) or self.scaling <= 0:
@@ -47,15 +49,30 @@ class BatchSettings:
         return cv.split_connected(mask, use_watershed=self.watershed,
                                   fill_holes=not self.adaptive)
 
-    def analyze_image(self, gray):
-        """Share panel masking, segmentation and measurement between preview and export."""
+    def prepare(self, gray):
+        blocked = None
         if self.panel_bar:
             from figure_panels import apply_valid_mask, build_valid_mask
             _, width, row, left, right = self.panel_bar
             bar = dict(row=row, left=left, right=right, width_px=width)
-            gray = apply_valid_mask(gray, build_valid_mask(*gray.shape, bar))
-        labels = self.segment(cv.preprocess(gray))
-        return labels, self.measure(gray, labels)
+            blocked = build_valid_mask(*gray.shape, bar)
+            gray = apply_valid_mask(gray, blocked)
+        return gray, blocked
+
+    def analyze_image(self, gray):
+        _, labels, candidates = self.preview_data(gray)
+        return labels, candidates
+
+    def preview_data(self, gray, base=None):
+        """Share panel masking, segmentation and manual edits between preview and export."""
+        prepared, blocked = self.prepare(gray)
+        if base is None:
+            base = self.segment(cv.preprocess(prepared))
+        labels = base
+        if self.edits:
+            from particle_edits import replay
+            labels = replay(base, self.edits, self.base_digest, blocked)
+        return base, labels, self.measure(prepared, labels)
 
     def measure(self, gray, labels):
         # 在昂贵的形状测量前跳过过小颗粒，保留其余候选，供预览重复筛选。
@@ -68,6 +85,10 @@ class BatchSettings:
                                       drop_border=self.drop_border, min_d=self.min_d)
         before = len(df)
         df, keep = apply_point_removals(df, keep, self.removed)
+        excluded = [e.target - 1 for e in self.edits if e.kind == "exclude"]
+        if excluded and not df.empty:
+            keep[excluded] = False
+            df = df[~df["mask_index"].isin(excluded)].reset_index(drop=True)
         return df, keep, before - len(df)
 
 
@@ -122,6 +143,10 @@ def _export_entry(staged, entry, settings, mode, log):
         params["n_manual_removals"] = n_removed
         if settings.removed:
             params["removal_points_rc"] = settings.removed
+        if settings.edits:
+            from particle_edits import describe, digest
+            params.update(particle_edits_xy=describe(settings.edits),
+                          base_labels_sha256=settings.base_digest, edited_labels_sha256=digest(labels))
     meta = build_meta(image_path=source, scaling=settings.scaling, params=params)
     ann = annotate_overlay(gray, labels, np.flatnonzero(keep) + 1)
     cv.export_results(staged, stem, gray, labels, df, keep, meta=meta, ann=ann)

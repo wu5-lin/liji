@@ -18,6 +18,7 @@ from desktop_art import INK, TEAL, glyph, icon, import_art
 from desktop_widgets import DiameterInput, Distribution, DropZone, ImageView, OffsetInput, Option, mark
 from desktop_style import STYLE
 from desktop_measure import MeasurePanel
+from desktop_particles import ParticleEditor
 from desktop_roi import RoiPanel
 from liji_version import __version__
 
@@ -84,7 +85,6 @@ class MainWindow(QMainWindow):
         self.data = self.source = self.output = self.last_result = None
         self.analysis = self.filtered = self.overlay = None
         self.worker = self.manual = None
-        self.removed = {}
         self._strings = []
         self._tips = []
         self.errors = []
@@ -248,12 +248,14 @@ class MainWindow(QMainWindow):
         self.hint = label("", "hint")
         self.hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.undo_btn = self.button("撤销剔除", "Undo", self.undo, "small", "undo")
+        self.undo_btn = self.button("撤销", "Undo", self.undo, "small", "undo")
         self.measure_undo = self.button("撤销", "Undo", self.undo, "small", "undo")
         self.roi_undo = self.button("撤销", "Undo", self.undo, "small", "undo")
         hint_row = row(self.zoom_out, self.ratio, self.zoom_in, divider(18),
                        self.fit_btn, self.hint, self.undo_btn, self.measure_undo, self.roi_undo)
         hint_row.setStretch(5, 1)
+        self.editor = ParticleEditor(self)
+        strip.addWidget(self.editor)
         strip.addLayout(hint_row)
         area.addWidget(self.view_tools)
         self._results(column)
@@ -404,6 +406,7 @@ class MainWindow(QMainWindow):
             control.toggled.connect(self.invalidate)
             checks.addWidget(control, idx // 2, idx % 2)
         box.addLayout(checks)
+        box.addWidget(self.editor.reset_btn)
         panel.addWidget(QFrame(objectName="rule"))
         self.destination = label("", "muted")
         self.destination.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
@@ -511,16 +514,10 @@ class MainWindow(QMainWindow):
         self.fit_btn.setEnabled(loaded)
         self.original.setEnabled(not busy and self.manual is None)
         self.segmented.setEnabled(not busy and self.analysis is not None and self.manual is None)
-        if self.analysis is None or self.original.isChecked():
-            self.hint.setText(self.t("滚轮缩放，拖动平移", "Scroll to zoom, drag to pan"))
-        else:
-            self.hint.setText(self.t("点击轮廓内的颗粒可剔除", "Click a particle to exclude it"))
-        self.undo_btn.setEnabled(not busy and bool(self.removed.get(self.index)))
+        self.hint.setText(self.t("滚轮缩放，拖动平移", "Scroll to zoom, drag to pan"))
         self.show_output.setVisible(self.last_result is not None)
         self.lock.setVisible(self.last_result is None)
         self.privacy.setVisible(self.last_result is None)
-        self.offset_slider.setEnabled(not self.adaptive.isChecked())
-        self.offset.setEnabled(not self.adaptive.isChecked())
         multi = loaded and bool(self.data.bars)
         self.scale.setEnabled(loaded)
         self.scale.setReadOnly(multi)
@@ -539,6 +536,7 @@ class MainWindow(QMainWindow):
         self.destination.setText(self.destination.fontMetrics().elidedText(name, Qt.TextElideMode.ElideMiddle, 165))
         self.measure.refresh()
         self.roi.refresh()
+        self.editor.refresh()
         self._adapt_help()
 
     def error(self, message, detail=""):
@@ -585,9 +583,9 @@ class MainWindow(QMainWindow):
             super().closeEvent(event)
 
     def allow_discard(self):
-        if self.test or not (self.measure.dirty or self.measure.pending):
+        if self.test or not (self.measure.dirty or self.measure.pending or self.editor.dirty):
             return True
-        prompt = self.t("还有未导出的几何测量，确定放弃吗？", "Discard unexported measurements?")
+        prompt = self.t("还有未导出的测量或颗粒修正，确定放弃吗？", "Discard unexported measurements or edits?")
         choices = QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
         return QMessageBox.question(self, "Liji", prompt, choices, QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes
 
@@ -641,16 +639,12 @@ class MainWindow(QMainWindow):
     def load(self, path, length=None):
         if self.worker or not self.allow_discard():
             return
-        if self.removed and any(self.removed.values()) and not self.test:
-            if QMessageBox.question(self, "Liji", self.t("切换图片会清除当前剔除记录，是否继续？",
-                                                          "Opening a new input clears the current exclusions. Continue?")) != QMessageBox.StandardButton.Yes:
-                return
         self.start(lambda jobs, report: jobs.open_data(path, length), lambda data: self.loaded(path, data))
 
     def loaded(self, path, data):
         self.source, self.data = path, data
         self.last_result = None
-        self.removed.clear()
+        self.editor.clear()
         self.measure.clear()
         self.roi.history.clear()
         self.roi.result = None
@@ -685,6 +679,7 @@ class MainWindow(QMainWindow):
         self.ready()
 
     def invalidate(self):
+        self.editor.pending.clear()
         self.analysis = self.overlay = self.filtered = None
         self.roi.result = None
         self.original.setChecked(True)
@@ -707,6 +702,8 @@ class MainWindow(QMainWindow):
 
     def show_image(self, clicked=False):
         if self.data:
+            if clicked:
+                self.editor.pending.clear()
             overlay = self.overlay
             if self.roi_btn.isChecked():
                 overlay = self.roi.result.overlay if self.roi.result is not None else None
@@ -727,6 +724,7 @@ class MainWindow(QMainWindow):
 
     def cancel_line(self):
         self.manual = None
+        self.editor.pending.clear()
         self.measure.pending.clear()
         self.roi.pending.clear()
         self.manual_btn.setChecked(False)
@@ -779,16 +777,13 @@ class MainWindow(QMainWindow):
         if self.geometry_btn.isChecked() and self.data:
             self.measure.click(x, y)
             return
-        if self.analysis is None or self.original.isChecked() or self.filtered.empty:
-            return
-        r, c = int(y), int(x)
-        if r >= self.analysis.labels.shape[0] or c >= self.analysis.labels.shape[1]:
-            return
-        hit = self.filtered[self.filtered["mask_index"] == self.analysis.labels[r, c] - 1]
-        if not hit.empty:
-            p = hit.iloc[0]
-            self.removed.setdefault(self.index, []).append((float(p["centroid-0"]), float(p["centroid-1"])))
-            self.render_preview(self.analysis)
+        self.editor.click(x, y)
+
+    @property
+    def removed(self):
+        """Desktop exclusions by image, separate from legacy centroid matching."""
+        return {i: [e for e in edits if e.kind == "exclude"]
+                for i, (_, edits) in self.editor.history.items() if any(e.kind == "exclude" for e in edits)}
 
     def undo(self):
         if self.roi_btn.isChecked() and not self.worker:
@@ -797,12 +792,8 @@ class MainWindow(QMainWindow):
         if self.geometry_btn.isChecked() and not self.worker:
             self.measure.undo()
             return
-        if self.worker or not self.removed.get(self.index):
-            return
-        self.removed[self.index].pop()
-        if self.analysis is not None:
-            self.render_preview(self.analysis)
-        self.refresh()
+        if not self.worker:
+            self.editor.undo()
 
     def settings(self, indices):
         scaling = self.parse_scale(self.scale.text())
@@ -814,7 +805,7 @@ class MainWindow(QMainWindow):
                       invert=self.invert.isChecked(), adaptive=self.adaptive.isChecked(),
                       watershed=self.ws.isChecked(), drop_border=self.border.isChecked())
         try:
-            return [self.data.settings(i, common, self.removed) for i in indices]
+            return [self.editor.settings(i, self.data.settings(i, common, {})) for i in indices]
         except ValueError as exc:
             self.error(str(exc))
 
@@ -828,6 +819,10 @@ class MainWindow(QMainWindow):
             if self.measure.kind == "area" and len(self.measure.pending) >= 3:
                 self.measure.finish()
             return
+        if self.editor.pending:
+            if self.editor.finish_btn.isEnabled() and self.editor.kind in ("redraw", "add"):
+                self.editor.finish()
+            return
         settings = self.settings([self.index])
         if settings:
             self.cancel_line()
@@ -836,7 +831,7 @@ class MainWindow(QMainWindow):
 
     def render_preview(self, analysis):
         self.analysis = analysis
-        self.filtered, self.overlay, stats, removed = analysis.filtered(self.removed.get(self.index, ()))
+        self.filtered, self.overlay, stats, removed = analysis.filtered(())
         self.segmented.setChecked(True)
         self.chart.set_values(self.filtered["equivalent_diameter_area"] if stats else None)
         self.show_image()
@@ -852,7 +847,7 @@ class MainWindow(QMainWindow):
             self.note(self.t("没有符合条件的颗粒，请调整参数。", "No particles found. Adjust the filters."))
 
     def export(self):
-        if self.worker or not self.data:
+        if self.worker or not self.data or self.editor.pending:
             return
         settings = self.settings(range(len(self.data.entries)))
         if settings:
@@ -863,6 +858,8 @@ class MainWindow(QMainWindow):
 
     def exported(self, result):
         self.last_result, count, warnings = result
+        if not warnings:
+            self.editor.saved = self.editor.history.copy()
         self.refresh()
         total = len(self.data.entries)
         self.note(self.t(f"已导出 {count}/{total} 个对象，点击右侧查看结果。",

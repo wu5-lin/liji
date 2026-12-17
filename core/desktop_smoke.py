@@ -63,6 +63,26 @@ def run(app, window, report):
             window.preview_btn.click()
             wait()
             assert len(window.filtered) == 4
+            import numpy as np
+            mask = window.analysis.labels > 0
+            window.editor.tools["split"].click()
+            window.click_view(140, 60)
+            window.click_view(140, 30)
+            window.click_view(140, 90)
+            wait()
+            assert len(window.filtered) == 5 and np.array_equal(window.analysis.labels > 0, mask)
+            window.editor.tools["merge"].click()
+            window.click_view(135, 60)
+            window.click_view(145, 60)
+            wait()
+            assert len(window.filtered) == 4 and np.array_equal(window.analysis.labels > 0, mask)
+            window.editor.tools["redraw"].click()
+            for point in ((140, 60), (130, 50), (150, 50), (150, 70), (130, 70)):
+                window.click_view(*point)
+            window.editor.finish_btn.click()
+            wait()
+            assert 400 in window.filtered.area_px.values
+            window.editor.tools["exclude"].click()
             window.click_view(60, 60)
             assert len(window.filtered) == 3
             window.export_btn.click()
@@ -70,6 +90,9 @@ def run(app, window, report):
             out = window.last_result
             table = out / "data" / (path.stem + ".csv")
             assert len(read_result_csv(table)) == 3
+            with np.load(table.with_suffix(".npz")) as archive:
+                assert np.array_equal(archive["labels"], window.analysis.labels)
+                assert np.array_equal(archive["keep_ids"], window.filtered.mask_index.values + 1)
             assert f"# liji_version: {__version__}" in table.read_text(encoding="utf-8-sig")
             assert (out / "summary_stats.csv").is_file()
             assert (out / "combined_figure.pdf").is_file()
