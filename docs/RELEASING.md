@@ -9,3 +9,8 @@
 5. 发布脚本使用触发工作流的本人账号，通过本机 GitHub CLI 创建草稿并上传附件，核对上传者和哈希后转为正式版。中断后可用原命令继续上传缺失附件。请勿把个人令牌写入仓库。已发布版本的修复应使用新版本号。
 
 发布只包含代码、说明、合成示例和编译产物。禁止上传真实研究图像、个人配置和实验结果。
+
+## 官网与签名
+
+- 发布说明须标明各平台实际签名状态，并附上 [Code signing policy](https://github.com/wu5-lin/liji/blob/main/CODE_SIGNING.md) 和 [Privacy](https://github.com/wu5-lin/liji/blob/main/PRIVACY.md)。获得签名资格后，按政策逐次人工批准并在最终哈希生成前完成签名与验证。
+- 发布后更新 [官网组件](https://github.com/wu5-lin/l.w-site/blob/main/src/components/Liji.astro) 中的版本和签名状态。截图只用合成测试图。运行 `npm run build`，核对中英文页面的六个文件名及 SHA-256 链接，再部署到个人网站。

@@ -1,5 +1,7 @@
 # liji · SEM particle analysis and 2D image measurement
 
+[Project website](https://lw.jalen.ccwu.cc/liji/en/) · [Code signing policy](CODE_SIGNING.md) · [Privacy](PRIVACY.md) · [Security](SECURITY.md) · [Contribute](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Support](SUPPORT.md)
+
 [Download desktop app](https://github.com/wu5-lin/liji/releases/latest) · [简体中文](README.zh-CN.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE) · [Report an issue](https://github.com/wu5-lin/liji/issues)
 
 **liji** measures particle size, local area fraction and feature width in scanning electron microscope (SEM) images on your computer. You can review particle outlines in a desktop window, process a folder from the command line, or analyze individual panels in a composite figure.
