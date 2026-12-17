@@ -1,5 +1,23 @@
 # Liji releases · 版本记录
 
+## v0.6.0 · 2026-12-17
+
+### 手动修正颗粒边界
+
+- 在粒径分析的分割图下方选择剔除、拆分、合并、重绘或补画。逐图保留修改，支持撤销。修正后重新计算面积、等效粒径和分布。
+- 拆分和合并保留原有前景像素。合并不会填补间隙。多边形以像素中心为准，拒绝交叉轮廓和覆盖其他颗粒的修改。剔除按实际选中的颗粒编号执行。
+- 导出前核对初始分割，CSV 记录操作坐标和标签图哈希，NPZ 保存修正后的标签图及保留编号。请核对轮廓与筛选条件，关闭前导出。
+
+### Particle boundary corrections
+
+- Preview particle outlines, then exclude, split, merge, redraw or add a particle. Undo per image and review the updated measurements and size distribution.
+- Splits and merges preserve foreground pixels. Merging leaves gaps unfilled. Polygon edits use pixel centres and reject overlapping particles. Exclusions use exact particle IDs.
+- Export checks the starting segmentation, logs edits and map hashes in the CSV header, and saves the corrected labels and retained IDs in NPZ. Inspect the outlines and filters before exporting.
+
+**下载 / Downloads** · Windows x64 (`Setup.exe` or `portable.zip`), macOS (Apple silicon `arm64` or Intel `x64`), Linux (`x64` or `arm64`). [使用说明](https://github.com/wu5-lin/liji/blob/v0.6.0/README.zh-CN.md) · [Guide](https://github.com/wu5-lin/liji/blob/v0.6.0/README.md)
+
+安装版运行新版安装程序，便携版请解压到新目录。Windows 无发布者签名，macOS 无 Developer ID 签名和公证，系统可能提示或阻止启动。Run the installer or unpack into a new folder. Windows builds are unsigned. macOS builds lack Developer ID signing and notarization. Check downloads against `SHA256SUMS.txt`.
+
 ## v0.5.0 · 2026-12-16
 
 ### 截面测宽

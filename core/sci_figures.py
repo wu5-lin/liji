@@ -305,7 +305,11 @@ def annotate_overlay(gray, labels, keep_ids, seed=42, thickness=3):
     # 边界像素: 与相邻像素标签不同, 且属于保留颗粒
     b = np.zeros((h, w), dtype=bool)
     b[:-1, :] |= labels[:-1, :] != labels[1:, :]
+    b[1:, :] |= labels[:-1, :] != labels[1:, :]
     b[:, :-1] |= labels[:, :-1] != labels[:, 1:]
+    b[:, 1:] |= labels[:, :-1] != labels[:, 1:]
+    b[[0, -1], :] = True
+    b[:, [0, -1]] = True
     b &= keep_img
     if thickness > 1 and b.any():
         k = thickness - 1

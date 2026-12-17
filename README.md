@@ -42,6 +42,24 @@ Calibration is optional. Physical area equals pixel count times the squared scal
 - `components.csv` contains per-component area and a boundary flag. Truncated diameters are blank.
 - Count white pixels in `target.png` and divide by white pixels in `valid.png` to reproduce the fraction. Inspect `overlay.png` for alignment.
 
+## Correct particle outlines
+
+![Synthetic fixture with a split pair in the centre and a new outline in progress at bottom right.](docs/edits-en.png)
+
+Choose **Particles → Preview image → Outlines** and zoom in. Use the toolbar below the image.
+
+| Tool | Steps |
+|---|---|
+| Exclude | Click inside a particle to exclude its exact label from the statistics. |
+| Split | Pick a fused particle, then click both ends of a straight cut outside its boundary. The cut must yield two connected parts. |
+| Merge | Pick two neighbours. A one-pixel watershed gap is allowed and remains empty. The combined area is the sum of both areas. |
+| Redraw | Pick a particle, trace its new outline and click **Close**. Keep some overlap with the original. |
+| Add | Trace a missed particle with three or more vertices and click **Close**. Both polygon tools count pixel centres and reject overlaps with other labels or masked panel annotations. |
+
+**Ctrl+Z** undoes the last point or edit on this image. **Esc** cancels unfinished input. Edits stay with each image during the session. Shared segmentation settings are locked until all edits are undone or cleared. Calibration and filters remain adjustable. Filters can hide edited particles.
+
+**Analyze and export** verifies the original label map before replaying edits. The CSV header records ordered operations, IDs and image or panel coordinates in `particle_edits_xy`. The first click selects the target for Split and Redraw. NPZ stores the corrected `labels` and retained `keep_ids`. Images without retained particles are skipped. Review against the unchanged source and export before opening another dataset.
+
 ## Crack width, coating thickness and fibre diameter
 
 ![Parallel sections on a synthetic fibre fixture. Values are for demonstration only.](docs/width-en.png)

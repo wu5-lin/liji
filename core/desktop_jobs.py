@@ -119,6 +119,17 @@ class Preview:
     labels: np.ndarray
     candidates: object
     settings: BatchSettings
+    base: np.ndarray
+
+    def revised(self, edits, base_digest):
+        settings = replace(self.settings, edits=edits, base_digest=base_digest)
+        def structural(history):
+            return tuple(e for e in history if e.kind != "exclude")
+
+        if structural(edits) == structural(self.settings.edits):
+            return replace(self, settings=settings)
+        _, labels, candidates = settings.preview_data(self.gray, self.base)
+        return Preview(self.gray, labels, candidates, settings, self.base)
 
     def filtered(self, points):
         df, keep, removed = replace(self.settings, removed=tuple(points)).select(self.candidates, self.labels)
@@ -131,8 +142,8 @@ class Preview:
 
 def preview(rgb, settings):
     gray = cv.to_grayscale(rgb)
-    labels, candidates = settings.analyze_image(gray)
-    return Preview(gray, labels, candidates, settings)
+    base, labels, candidates = settings.preview_data(gray)
+    return Preview(gray, labels, candidates, settings, base)
 
 
 def export(data, settings, output, report):

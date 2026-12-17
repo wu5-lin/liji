@@ -1,13 +1,6 @@
 name: Desktop release
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
-    inputs:
-      publish:
-        description: Publish tested packages as a stable release from main
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -71,12 +64,9 @@ jobs:
           if-no-files-found: error
           retention-days: 5
 
-  publish:
-    if: github.ref_type == 'tag' || (inputs.publish && github.ref == 'refs/heads/main')
+  verify:
     needs: package
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -89,14 +79,11 @@ jobs:
           pattern: Liji-*
           merge-multiple: true
           path: packages
-      - name: Verify archives and publish a new release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tag="$(python tools/release.py packages)"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            echo "Release $tag already exists. Use a new version." >&2
-            exit 1
-          fi
-          gh release create "$tag" packages/* --draft --target "$GITHUB_SHA" --title "Liji $tag" --notes-file release-notes.md
-          gh release edit "$tag" --draft=false --latest
+      - name: Verify all six archives
+        run: python tools/release.py packages
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-checks
+          path: packages/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 5

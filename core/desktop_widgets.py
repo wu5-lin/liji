@@ -96,7 +96,11 @@ class ImageView(QGraphicsView):
             painter.setBrush(color)
             for point in path[:len(points)]:
                 painter.drawEllipse(point, 3.5, 3.5)
-            if mark and mark.kind not in ("roi", "exclude"):
+            if mark and mark.kind == "target":
+                painter.setPen(QPen(QColor("#FFCD58"), 2))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawEllipse(path[0], 9, 9)
+            if mark and mark.kind not in ("roi", "exclude", "target"):
                 text = str(index)
                 width = max(20, painter.fontMetrics().horizontalAdvance(text)+8)
                 badge = QRectF(path[0].x()+5, path[0].y()-24, width, 20)
