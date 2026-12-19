@@ -182,9 +182,12 @@ def main():
     parser.add_argument("--keep-border", action="store_true",
                         help="保留接触边缘的颗粒（默认剔除，截断颗粒面积不准）")
     parser.add_argument("--cols", type=int, default=2, help="组合图列数")
-    parser.add_argument("--cal-unc", type=float, default=1.5,
-                        help="标定相对不确定度 %%（默认 1.5；0 = 不报告合成不确定度）")
+    parser.add_argument("--cal-unc", type=float, default=0.0,
+                        help="标定相对标准不确定度 %%（默认未提供，0 不报告）")
     args = parser.parse_args()
+    from math import isfinite
+    if not isfinite(args.cal_unc) or args.cal_unc < 0:
+        parser.error("--cal-unc must be finite and nonnegative")
     try:
         folder, scaling, max_d = get_inputs(args)
         settings = BatchSettings(

@@ -220,6 +220,9 @@ class MeasurePanel(QWidget):
         try:
             scale = self.scale()
             readings = [record.reading(scale) for record in self.current]
+            for item in self.current:
+                if hasattr(item, "expected_um"):
+                    item.deviations(scale)
         except (ValueError, ArgumentTypeError, ArithmeticError):
             valid = False
         if not valid:
@@ -247,7 +250,12 @@ class MeasurePanel(QWidget):
                     info.append(f"{line.offset:+g} px   ·   {value}")
                 self.history.item(i-1).setToolTip("\n".join(info))
             else:
+                if hasattr(item, "expected_um"):
+                    name = host.t("核验", "Check")
                 self.history.addItem(f"{i:02d}     {name}      {number:.7g} {unit}")
+                if hasattr(item, "expected_um") and valid and scale:
+                    delta, pct = item.deviations(scale)
+                    self.history.item(i-1).setToolTip(f"{item.expected_um:g} µm    Δ {delta:+.6g} µm ({pct:+.5g}%)")
         self.history.scrollToBottom()
         if host.manual is not None:
             host.hint.setText(host.t("正在标定，Esc 取消", "Calibrating. Esc cancels"))
@@ -263,7 +271,8 @@ class MeasurePanel(QWidget):
         scale = self.scale()
         records = {i: tuple(items) for i, items in self.records.items() if items}
         folder = host.output or (host.source if host.source.is_dir() else host.source.parent)
-        host.start(lambda jobs, report: jobs.export_measurements(data, records, scale, folder), self.exported)
+        calibration = host.project.calibration.copy()
+        host.start(lambda jobs, report: jobs.export_measurements(data, records, scale, folder, calibration), self.exported)
 
     def exported(self, result):
         host = self.host

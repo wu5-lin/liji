@@ -87,4 +87,9 @@ QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QProgressBar { border: 0; background: #D8E4E8; border-radius: 2px; max-height: 4px; }
 QProgressBar::chunk { background: #08786F; }
 QToolTip { background: white; color: #183242; border: 1px solid #CBD6DC; padding: 4px; }
+QMenu { background: white; padding: 5px; border: 1px solid #DCE5EA; }
+QMenu::item { padding: 8px 16px; border-radius: 5px; }
+QMenu::item:selected { background: #E2F4EE; color: #0C6A5F; }
+QMenu::item:disabled { color: #93A0A7; }
+QMenu::separator { height: 1px; background: #E3EBEF; margin: 4px 8px; }
 """

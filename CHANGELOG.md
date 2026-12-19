@@ -1,5 +1,25 @@
 # Liji releases · 版本记录
 
+## v0.7.0 · 2026-12-19
+
+### 实验项目与精度复核
+
+- 在「项目」中保存或打开 `.liji` 文件。首次保存后，完成的测量、ROI、逐图颗粒修正和参数会自动记入草稿。可恢复手动保存的状态、查看上一版。项目只引用原图，请保留原图和文件名。重新打开时核对像素和子图范围。
+- 在「几何测量」中测量独立参考物，点「精度复核」填写已知长度，查看带正负号的偏差。可逐图填写标定不确定度及覆盖因子。取消旧版默认的 1.5%，缺失时留空。
+- 粒径导出增加 `measurement_quality.csv`，可选择复算阈值偏移 ±1 后的颗粒数和 D50。自适应阈值及人工修正图跳过复算。ROI 增加相邻阈值的面积占比。标定分量只描述比例尺的影响，不能代表总误差。
+
+### Experiment projects and measurement checks
+
+- Save a `.liji` project to resume measurements, ROI outlines, particle edits and settings. The first save enables automatic drafts. Restore the manual save or review the previous revision. Keep the original images and filenames. Liji checks image pixels and panel bounds before loading.
+- Measure an independent reference and enter its known length under **Checks** to see signed deviation. Enter calibration uncertainty and a coverage factor per image when available. The old 1.5% default has been removed.
+- Particle exports include `measurement_quality.csv` with optional count and D50 checks at offsets ±1. Edited and adaptive segmentations skip this step. ROI exports include area fractions at adjacent thresholds. The scale contribution alone cannot establish overall accuracy.
+
+**下载 / Downloads** · Windows x64 (`Setup.exe` or `portable.zip`), macOS (Apple silicon `arm64` or Intel `x64`), Linux (`x64` or `arm64`). [使用说明](https://github.com/wu5-lin/liji/blob/v0.7.0/README.zh-CN.md) · [Guide](https://github.com/wu5-lin/liji/blob/v0.7.0/README.md)
+
+安装版运行新版安装程序，便携版请解压到新目录。Windows 版未签名，macOS 版未经 Developer ID 签名或公证，Linux 版无独立签名。系统可能提示或阻止启动。
+
+Run the new installer or extract to a new folder. Windows builds are unsigned. macOS builds lack Developer ID signing and notarization. Linux packages have no detached signature. Check downloads against `SHA256SUMS.txt`. [Code signing policy](https://github.com/wu5-lin/liji/blob/main/CODE_SIGNING.md) · [Privacy](https://github.com/wu5-lin/liji/blob/main/PRIVACY.md)
+
 ## v0.6.0 · 2026-12-17
 
 ### 手动修正颗粒边界

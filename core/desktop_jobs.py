@@ -176,8 +176,9 @@ def _write_sections(staged, groups):
                                  line.reason, width, factor, width * factor if width and factor else None))
 
 
-def export_measurements(data, records, scale, output):
+def export_measurements(data, records, scale, output, calibration=None):
     """Export completed geometry only. Pixel coordinates are local to the panel."""
+    from quality import Reference, component, relative
     data.validate()
     base = Path(output) / "Liji-results"
     base.mkdir(parents=True, exist_ok=True)
@@ -192,7 +193,9 @@ def export_measurements(data, records, scale, output):
             writer.writerow(("source", "source_sha1", "panel_index", "panel_bbox_r0_r1_c0_c1",
                              "width_px", "height_px", "id", "kind", "points_xy_px", "raw_value",
                              "raw_unit", "um_per_px", "value", "unit", "liji_version", "git_commit",
-                             "sections_valid", "sections_total", "sample_sd_px", "sample_sd_um"))
+                             "sections_valid", "sections_total", "sample_sd_px", "sample_sd_um",
+                             "cal_u_relative", "cal_k", "cal_u_in_unit", "reference_um",
+                             "signed_error_um", "signed_error_percent"))
             for i in sorted(records):
                 if not records[i]:
                     continue
@@ -204,6 +207,8 @@ def export_measurements(data, records, scale, output):
                 box = data.bars[i][1] if data.bars else data.bounds.get(i)
                 bounds = json.dumps(list(map(int, box))) if box is not None else ""
                 factor = data.scale_for(i, scale)
+                percent, k = (calibration or {}).get(i, (None, 1))
+                fraction = relative(percent, k) if factor else None
                 name = path.name
                 if name.lstrip().startswith(("=", "+", "-", "@")):
                     name = "'" + name
@@ -213,9 +218,15 @@ def export_measurements(data, records, scale, output):
                         groups.append((name, hashes[path], panel, n, item, factor))
                         sd_um = item.sd * factor if factor and item.sd is not None else None
                         stats = item.accepted, len(item.sections), item.sd, sd_um
+                    value, unit = item.reading(factor)
+                    u = fraction if item.kind != "angle" else None
+                    reference = ((item.expected_um, *item.deviations(factor))
+                                 if isinstance(item, Reference) else (None,) * 3)
                     writer.writerow((name, hashes[path], panel, bounds, rgb.shape[1], rgb.shape[0],
                                      n, item.kind, json.dumps(item.points), *item.reading(),
-                                     factor, *item.reading(factor), __version__, get_git_commit(), *stats))
+                                     factor, value, unit, __version__, get_git_commit(), *stats,
+                                     u, k if u else None, component(value, u, 2 if item.kind == "area" else 1),
+                                     *reference))
                     count += 1
         if not count:
             raise ValueError("没有测量记录 / No measurements")

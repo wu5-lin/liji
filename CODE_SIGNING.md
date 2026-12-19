@@ -1,12 +1,12 @@
 # Code signing policy · 代码签名政策
 
-2026-12-17 · [Downloads / 下载](https://github.com/wu5-lin/liji/releases) · [Privacy / 隐私声明](PRIVACY.md)
+2026-12-19 · [Downloads / 下载](https://github.com/wu5-lin/liji/releases) · [Privacy / 隐私声明](PRIVACY.md)
 
 ## Current status / 当前状态
 
-Liji v0.6.0 has unsigned Windows binaries, no Apple Developer ID signature or notarization for macOS, and no detached Linux signature. The maintainer has applied to SignPath Foundation. Approval is unconfirmed. Check the release notes for each version.
+Liji v0.7.0 has unsigned Windows binaries, no Apple Developer ID signature or notarization for macOS, and no detached Linux signature. The maintainer has applied to SignPath Foundation. Approval is unconfirmed. Check the release notes for each version.
 
-v0.6.0 的 Windows 文件尚未签名，macOS 版未经 Developer ID 签名或公证，Linux 版未提供独立签名。已提交 SignPath Foundation 申请，尚未确认获批。各版本以对应发布说明为准。
+v0.7.0 的 Windows 文件尚未签名，macOS 版未经 Developer ID 签名或公证，Linux 版未提供独立签名。已提交 SignPath Foundation 申请，尚未确认获批。各版本以对应发布说明为准。
 
 ## Responsibilities / 职责
 

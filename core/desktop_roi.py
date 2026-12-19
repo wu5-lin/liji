@@ -213,7 +213,9 @@ class RoiPanel(QWidget):
         for field, value in zip(h.roi_values, values):
             field.setText(value)
             field.setToolTip(value)
-        h.roi_values[0].setToolTip(f"{result.target_px} / {result.valid_px} = {result.percent:.12g}%")
+        lo, hi = (100 * n / result.valid_px for n in result.adjacent_counts)
+        h.roi_values[0].setToolTip(f"{result.target_px} / {result.valid_px} = {result.percent:.12g}%\n"
+                                  f"T−1  {lo:.6g}%  ·  T+1  {hi:.6g}%")
         if result.scale:
             for field, n in zip(h.roi_values[1:3], (result.target_px, result.valid_px)):
                 field.setToolTip(f"{n} px²  ·  {n * result.scale**2:.10g} µm²")
@@ -230,7 +232,8 @@ class RoiPanel(QWidget):
             return
         data, index, result = h.data, h.index, self.result
         folder = h.output or (h.source if h.source.is_dir() else h.source.parent)
-        h.start(lambda jobs, report: jobs.roi_analysis.export(data, index, result, folder), self.saved)
+        calibration = h.project.calibration.get(index)
+        h.start(lambda jobs, report: jobs.roi_analysis.export(data, index, result, folder, calibration), self.saved)
 
     def saved(self, path):
         h = self.host

@@ -1,6 +1,6 @@
 # Privacy notice · 隐私声明
 
-2026-12-17 · Liji v0.6.0 · [Project / 项目](https://lw.jalen.ccwu.cc/liji/)
+2026-12-19 · Liji v0.7.0 · [Project / 项目](https://lw.jalen.ccwu.cc/liji/)
 
 ## Desktop and command line / 桌面与命令行
 
@@ -11,6 +11,10 @@ Liji 在本机分析图像，无需登录，未内置访问统计、自动崩溃
 Exports go to the chosen directory or beside the input. Depending on the operation they may include original imagery, overlays, masks, file paths, names, hashes, coordinates, calibration and measurement results. Some CSV headers contain absolute paths. Remove identifying information before sharing. Keep confidential data out of shared or cloud-synced folders. Delete local results and copies you no longer need.
 
 结果默认保存在输入文件附近，也可另选位置。导出可能含原图、叠加图、掩膜、文件路径、文件名、哈希、坐标、标定参数及测量结果。部分 CSV 头包含绝对路径。分享前请脱敏。保密数据请避免存入共享或云同步目录。保存期限由你决定，不再需要时可删除结果及副本。
+
+Saving a project creates a local, unencrypted `.liji` file with source names, pixel hashes, settings, coordinates, edits and reference values. The same file can contain an automatic draft and a previous revision. It does not embed the original images. Check all revisions before sharing.
+
+保存项目会在本机生成未加密的 `.liji` 文件，包含原图名称、像素哈希、参数、坐标、修正操作和参考值。同一文件还可能包含自动草稿和上一版记录，不嵌入原图。分享前请检查各版本中的信息。
 
 ## Websites and support / 网站与反馈
 

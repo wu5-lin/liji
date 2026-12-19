@@ -190,10 +190,9 @@ def pub_histogram(ax, d, name=None, panel=None, color="#4C72B0",
     except Exception:
         fit_d50 = None
 
-    cv = d.std() / d.mean() * 100
     lines = [f"N = {len(d)}",
              f"D$_{{50}}$ = {np.median(d):.2f} " + "$\\mu$m",
-             f"CV = {cv:.1f} %"]
+             f"CV = {d.std(ddof=1) / d.mean() * 100:.1f} %" if len(d) > 1 else "CV = n/a"]
     if fit_d50 is not None:
         lines.append(f"Fit D$_{{50}}$ = {fit_d50:.2f} " + "$\\mu$m")
     # 统计框：接近不透明白底（印前检查不建议大面积透明度）
@@ -398,10 +397,10 @@ def make_summary_table(datas, out_path):
             "D50 (um)": round(s["d50"], 3),
             "D90 (um)": round(s["d90"], 3),
             "平均 (um)": round(s["mean"], 3),
-            "σ (um)": round(s["std"], 3),
-            "CV (%)": round(s["cv"], 1),
-            "95%CI 下限 (um)": round(s["ci95_low"], 3),
-            "95%CI 上限 (um)": round(s["ci95_high"], 3),
+            "σ (um)": round(s["std"], 3) if s["n"] > 1 else None,
+            "CV (%)": round(s["cv"], 1) if s["n"] > 1 else None,
+            "95%CI 下限 (um)": round(s["ci95_low"], 3) if s["n"] > 1 else None,
+            "95%CI 上限 (um)": round(s["ci95_high"], 3) if s["n"] > 1 else None,
             "最大 (um)": round(s["dmax"], 3),
         })
     import pandas as pd

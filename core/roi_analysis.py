@@ -145,8 +145,9 @@ def preview(data, index, region, scale):
     return analyze(gray, region, data.scale_for(index, scale), mask, rgb)
 
 
-def export(data, index, result, folder):
+def export(data, index, result, folder, calibration=None):
     """Write the exact preview, never a second segmentation using mutable UI state."""
+    from quality import component, relative
     data.validate()
     _, rgb, path, panel = data.entries[index]
     digest = sha1_of_file(path)
@@ -154,6 +155,8 @@ def export(data, index, result, folder):
         raise OSError(path.name)
     region = result.region
     scale = result.scale
+    percent, k = calibration or (None, 1)
+    u = relative(percent, k) if scale else None
     bounds = list(map(int, data.bounds[index])) if index in data.bounds else None
     complete = result.diameters
     percentiles = np.percentile(complete, [10, 50, 90]) if complete.size else ("", "", "")
@@ -174,6 +177,11 @@ def export(data, index, result, folder):
                 diameter_unit="um" if scale else "px",
                 d10=percentiles[0], d50=percentiles[1], d90=percentiles[2],
                 liji_version=__version__, git_commit=get_git_commit())
+    meta.update(cal_u_relative=u, cal_k=k if u else None,
+                target_area_cal_u_um2=component(meta["target_um2"], u, 2),
+                valid_area_cal_u_um2=component(meta["valid_um2"], u, 2),
+                area_percent_at_threshold_minus_1=100 * result.adjacent_counts[0] / result.valid_px,
+                area_percent_at_threshold_plus_1=100 * result.adjacent_counts[1] / result.valid_px)
     base = Path(folder) / "Liji-results"
     base.mkdir(parents=True, exist_ok=True)
     destination = base / datetime.now().strftime("%Y%m%d-%H%M%S-%f-ROI")
