@@ -1,5 +1,6 @@
 """文件夹批处理的公共计算与导出逻辑，不依赖 GUI 控件。"""
 from dataclasses import dataclass
+import csv
 from math import isfinite
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -24,20 +25,24 @@ class BatchSettings:
     adaptive: bool = False
     watershed: bool = True
     drop_border: bool = True
-    cal_rel_unc: float = 0.015
+    cal_rel_unc: float | None = None
     removed: tuple = ()
     panel_bar: tuple | None = None  # physical length, pixel width, row, left, right
     panel_bbox: tuple | None = None
     edits: tuple = ()
     base_digest: str = ""
+    cal_k: float = 1.0
+    sensitivity: bool = False
 
     def __post_init__(self):
         if not isfinite(self.scaling) or self.scaling <= 0:
             raise ValueError("比例尺必须是大于 0 的有限数值")
         if not (0 <= self.min_d <= self.max_d and self.max_d > 0 and isfinite(self.max_d)):
             raise ValueError("请检查粒径范围，要求 0 ≤ 最小粒径 ≤ 最大粒径，且最大粒径为正的有限数值")
-        if not isfinite(self.cal_rel_unc) or self.cal_rel_unc < 0:
+        if self.cal_rel_unc is not None and (not isfinite(self.cal_rel_unc) or self.cal_rel_unc < 0):
             raise ValueError("标定相对不确定度必须是非负有限数值")
+        if not isfinite(self.cal_k) or self.cal_k <= 0:
+            raise ValueError("Invalid coverage factor")
 
     @property
     def segmentation_key(self):
@@ -114,7 +119,7 @@ def apply_point_removals(df, keep, pts):
     return df, keep
 
 
-def _export_entry(staged, entry, settings, mode, log):
+def _export_entry(staged, entry, settings, mode, log, reports):
     stem, rgb, source, panel = entry
     gray = cv.to_grayscale(rgb)
     labels, candidates = settings.analyze_image(gray)
@@ -132,8 +137,13 @@ def _export_entry(staged, entry, settings, mode, log):
     params = dict(mode=mode, offset=settings.offset, min_d_um=settings.min_d,
                   max_d_um=settings.max_d, watershed=settings.watershed,
                   invert=settings.invert, adaptive=settings.adaptive,
-                  drop_border=settings.drop_border, cal_rel_unc=settings.cal_rel_unc,
+                  drop_border=settings.drop_border, cal_rel_unc=settings.cal_rel_unc or "",
                   entry=stem)
+    if settings.cal_rel_unc:
+        params["cal_input_k"] = settings.cal_k
+    if mode == "desktop":
+        from quality import particle_report
+        reports.append(particle_report(stem, gray, df, settings))
     if panel is not None:
         params["panel_index"] = panel
     if settings.panel_bar:
@@ -162,14 +172,14 @@ def run_batch(folder, jobs, *, mode, cols=2, single=False, progress=print, log=p
         raise ValueError("组合图列数必须大于 0")
     if single and len(jobs) != 1:
         raise ValueError("单图导出只能指定一个对象")
-    datas, anns = [], []
+    datas, anns, reports = [], [], []
     with TemporaryDirectory(dir=folder, prefix=".liji-export-") as tmp:
         staged = Path(tmp)
         for i, (entry, settings) in enumerate(jobs, 1):
             stem = entry[0]
             progress(f"处理中 {i}/{len(jobs)}: {stem}")
             try:
-                result = _export_entry(staged, entry, settings, mode, log)
+                result = _export_entry(staged, entry, settings, mode, log, reports)
             except Exception as exc:
                 raise RuntimeError(f"{stem} 导出失败: {exc}") from exc
             if result is None:
@@ -181,13 +191,20 @@ def run_batch(folder, jobs, *, mode, cols=2, single=False, progress=print, log=p
 
         if not datas:
             return 0
+        if reports:
+            with (staged / "measurement_quality.csv").open("x", encoding="utf-8-sig", newline="") as f:
+                writer = csv.DictWriter(f, fieldnames=list(reports[0]))
+                writer.writeheader()
+                writer.writerows(reports)
         if not single:
             summary = make_summary_table(datas, staged / "summary_stats.csv")
             make_combined_histograms(datas, staged / "combined_figure.png", cols=cols)
             make_combined_annotated(anns, staged / "combined_sem_figure.png", cols=cols)
             log("\n========== 批量汇总 ==========\n" + summary.to_string(index=False))
             log(f"平均 D50: {summary['D50 (um)'].mean():.3f} um")
-            log(f"平均 CV : {summary['CV (%)'].mean():.1f} %")
+            cv_values = summary["CV (%)"].dropna()
+            if len(cv_values):
+                log(f"平均 CV : {cv_values.mean():.1f} %")
         if new_output is None:
             prepare_results_dir(folder, staged=staged, full_batch=not single)
         else:

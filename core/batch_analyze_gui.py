@@ -33,7 +33,7 @@ from sci_figures import setup_cjk_font
 
 
 class BatchGUI:
-    def __init__(self, folder, scaling, max_d, cal_unc=1.5):
+    def __init__(self, folder, scaling, max_d, cal_unc=0.0):
         self.folder = Path(folder)
         self.scaling = scaling
         self.max_d = max_d
@@ -440,9 +440,12 @@ def main():
     parser.add_argument("folder", nargs="?", default=None)
     parser.add_argument("--scaling", default=None)
     parser.add_argument("--max-d", type=float, default=None)
-    parser.add_argument("--cal-unc", type=float, default=1.5,
-                        help="标定相对不确定度 %%（默认 1.5，写入溯源元数据）")
+    parser.add_argument("--cal-unc", type=float, default=0.0,
+                        help="标定相对标准不确定度 %%（默认未提供，0 不报告）")
     args = parser.parse_args()
+    from math import isfinite
+    if not isfinite(args.cal_unc) or args.cal_unc < 0:
+        parser.error("--cal-unc must be finite and nonnegative")
 
     try:
         folder, scaling, max_d = get_inputs(args)

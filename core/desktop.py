@@ -19,6 +19,8 @@ from desktop_widgets import DiameterInput, Distribution, DropZone, ImageView, Of
 from desktop_style import STYLE
 from desktop_measure import MeasurePanel
 from desktop_particles import ParticleEditor
+from desktop_project import Project
+from desktop_quality import review
 from desktop_roi import RoiPanel
 from liji_version import __version__
 
@@ -103,6 +105,7 @@ class MainWindow(QMainWindow):
         page = QVBoxLayout(root)
         page.setContentsMargins(0, 0, 0, 0)
         page.setSpacing(0)
+        self.project = Project(self)
         self._header(page)
         body = QHBoxLayout()
         body.setContentsMargins(18, 16, 18, 10)
@@ -133,7 +136,11 @@ class MainWindow(QMainWindow):
         footer.addWidget(self.show_output)
         page.addLayout(footer)
         self.shortcuts = []
+        self.measure.lines.currentIndexChanged.connect(self.project.changed)
+        self.measure.spacing.valueChanged.connect(self.project.changed)
         for key, slot in (("Ctrl+O", self.choose_image), ("Ctrl+Return", self.preview),
+                          ("Ctrl+Shift+O", self.project.choose), ("Ctrl+S", self.project.save),
+                          ("Ctrl+Shift+S", lambda: self.project.save(as_new=True)),
                           ("Ctrl+Z", self.undo), ("Esc", self.cancel_line)):
             shortcut = QShortcut(QKeySequence(key), self)
             shortcut.activated.connect(slot)
@@ -180,13 +187,15 @@ class MainWindow(QMainWindow):
         version = label(f"v{__version__}", "version")
         version.setFixedHeight(23)
         self.subtitle = self.title("图像测量", "Image measurement", "muted")
+        self.project_btn = self.button("项目 ▾", "Project ▾", self.project.menu, "nav")
         self.open_btn = self.button("打开图片", "Open image", self.choose_image, "nav", "image")
         self.folder_btn = self.button("批量文件夹", "Open folder", self.choose_folder, "nav", "folder")
         self.panel_btn = self.button("组合图", "Multi-panel", lambda: self.choose_image(True), "nav", "panels")
         self.language = self.button("EN", "中文", self.switch_language, "small", "language")
         self.news = self.button("版本记录", "Releases", lambda: QDesktopServices.openUrl(QUrl(RELEASES)), "nav", "history")
         top.addLayout(row(logo, label("Liji", "brand"), version, self.subtitle, None,
-                          self.open_btn, self.folder_btn, self.panel_btn, divider(20), self.news, self.language))
+                          self.project_btn, self.open_btn, self.folder_btn, self.panel_btn,
+                          divider(20), self.news, self.language))
         page.addWidget(frame)
 
     def _viewer(self, body):
@@ -340,7 +349,10 @@ class MainWindow(QMainWindow):
         box.setSpacing(12)
         self.settings_area.setWidget(controls)
         panel.addWidget(self.settings_area, 1)
-        box.addLayout(self._section("比例尺标定", "Calibration", "ruler"))
+        calibration = self._section("比例尺标定", "Scale", "ruler")
+        self.quality_btn = self.button("精度复核", "Checks", lambda: review(self), "link")
+        calibration.addWidget(self.quality_btn)
+        box.addLayout(calibration)
         self.scale = QLineEdit()
         self.scale.setPlaceholderText(self.t("输入实测值", "Measured value"))
         self.scale.textChanged.connect(self.calibration_changed)
@@ -445,8 +457,8 @@ class MainWindow(QMainWindow):
             self._adapt()
 
     def _adapt(self):
-        self.subtitle.setVisible(self.width() >= 1050)
-        self.news.setVisible(self.width() >= 920)
+        self.subtitle.setVisible(self.width() >= 1150)
+        self.news.setVisible(self.width() >= 1020)
         spacing = max(4, min(12, (self.height() - 610) // 11))
         self.settings_layout.setSpacing(spacing)
         self.filter_layout.setSpacing(spacing)
@@ -505,7 +517,7 @@ class MainWindow(QMainWindow):
             self.dot.style().polish(self.dot)
         for widget in (self.toolbar, self.view_tools):
             widget.setVisible(loaded)
-        for b in (self.open_btn, self.folder_btn, self.panel_btn, self.language, self.browse):
+        for b in (self.open_btn, self.folder_btn, self.panel_btn, self.language, self.browse, self.project_btn):
             b.setEnabled(not busy)
         self.panel.setEnabled(not busy)
         self.files.setEnabled(loaded and not busy)
@@ -520,6 +532,9 @@ class MainWindow(QMainWindow):
         self.privacy.setVisible(self.last_result is None)
         multi = loaded and bool(self.data.bars)
         self.scale.setEnabled(loaded)
+        self.quality_btn.setEnabled(loaded)
+        self.quality_btn.setText(self.t("精度复核", "Checks") + (" •" if self.index in self.project.calibration
+                                    or self.project.sensitivity else ""))
         self.scale.setReadOnly(multi)
         for btn in (self.auto, self.manual_btn):
             btn.setEnabled(loaded and not multi)
@@ -537,6 +552,7 @@ class MainWindow(QMainWindow):
         self.measure.refresh()
         self.roi.refresh()
         self.editor.refresh()
+        self.project.changed()
         self._adapt_help()
 
     def error(self, message, detail=""):
@@ -583,9 +599,14 @@ class MainWindow(QMainWindow):
             super().closeEvent(event)
 
     def allow_discard(self):
-        if self.test or not (self.measure.dirty or self.measure.pending or self.editor.dirty):
+        if self.project.path:
+            dirty = not self.project.autosave() or self.project.pending
+        else:
+            dirty = (self.measure.dirty or self.editor.dirty or self.project.pending
+                     or any(self.roi.history.values()) or self.project.calibration)
+        if self.test or not dirty:
             return True
-        prompt = self.t("还有未导出的测量或颗粒修正，确定放弃吗？", "Discard unexported measurements or edits?")
+        prompt = self.t("还有未保存的工作，确定放弃吗？", "Discard unsaved work?")
         choices = QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
         return QMessageBox.question(self, "Liji", prompt, choices, QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes
 
@@ -639,9 +660,13 @@ class MainWindow(QMainWindow):
     def load(self, path, length=None):
         if self.worker or not self.allow_discard():
             return
+        if path.suffix.lower() == ".liji" and not path.is_dir():
+            self.project.open(path)
+            return
         self.start(lambda jobs, report: jobs.open_data(path, length), lambda data: self.loaded(path, data))
 
     def loaded(self, path, data):
+        self.project.reset()
         self.source, self.data = path, data
         self.last_result = None
         self.editor.clear()
@@ -805,7 +830,8 @@ class MainWindow(QMainWindow):
                       invert=self.invert.isChecked(), adaptive=self.adaptive.isChecked(),
                       watershed=self.ws.isChecked(), drop_border=self.border.isChecked())
         try:
-            return [self.editor.settings(i, self.data.settings(i, common, {})) for i in indices]
+            return [self.project.settings(i, self.editor.settings(i, self.data.settings(i, common, {})))
+                    for i in indices]
         except ValueError as exc:
             self.error(str(exc))
 

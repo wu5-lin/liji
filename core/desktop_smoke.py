@@ -50,11 +50,14 @@ def run(app, window, report):
             assert window.measure.current[1].raw == 25
             assert not window.grab().isNull()
             window.scale.setText("0.1")
+            from desktop_quality import apply_quality
+            apply_quality(window, 2, 2, 8, True)
             window.measure_export.click()
             wait()
             with (window.last_result / "measurements.csv").open(encoding="utf-8-sig") as f:
                 row, width = csv.DictReader(f)
                 assert row["unit"] == "µm" and float(row["value"]) == 8
+                assert float(row["signed_error_um"]) == 0 and float(row["cal_u_in_unit"]) == .08
                 assert width["kind"] == "width" and float(width["value"]) == 2.5
             with (window.last_result / "width_profiles.csv").open(encoding="utf-8-sig") as f:
                 line = next(csv.DictReader(f))
@@ -95,6 +98,8 @@ def run(app, window, report):
                 assert np.array_equal(archive["keep_ids"], window.filtered.mask_index.values + 1)
             assert f"# liji_version: {__version__}" in table.read_text(encoding="utf-8-sig")
             assert (out / "summary_stats.csv").is_file()
+            with (out / "measurement_quality.csv").open(encoding="utf-8-sig") as f:
+                assert next(csv.DictReader(f))["sensitivity"] == "manual_edits"
             assert (out / "combined_figure.pdf").is_file()
             assert (out / "combined_sem_figure.tiff").is_file()
             window.roi_btn.click()
@@ -112,7 +117,19 @@ def run(app, window, report):
                 assert int(record["target_px"]) == roi.target_px
             with Image.open(window.last_result / "target.png") as mask:
                 assert mask.histogram()[255] == roi.target_px
-            result.update(ok=True, commit=get_git_commit())
+            project = folder / "experiment.liji"
+            assert window.project.save(project)
+            window.load(project)
+            wait()
+            assert window.roi.current[0] == roi.region.points
+            assert window.measure.current[1].raw == 25
+            assert window.measure.current[0].deviations(.1) == (0, 0)
+            assert window.project.calibration[0] == (2, 2)
+            window.grains_btn.click()
+            window.preview_btn.click()
+            wait()
+            assert len(window.filtered) == 3
+            result.update(ok=True, project_restored=True, commit=get_git_commit())
     except Exception:
         result.update(error=traceback.format_exc(), details=window.errors)
     with report.open("x", encoding="utf-8") as handle:

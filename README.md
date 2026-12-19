@@ -27,6 +27,18 @@ The Windows and macOS builds have no commercial signing certificate or Apple not
 3. Choose **Preview image**. Switch between **Original** and **Outlines**, zoom with the wheel or the **− / +** buttons, and drag to pan. Click an outlined particle to exclude it. **Undo** restores it. On wider windows, hover over the size distribution to see the diameter range and particle count in each bin. The histogram and percentiles reflect the particles currently included. After adjusting the filters, preview again.
 4. Choose **Analyze and export**, then **Show results**. Each run creates a new timestamped subfolder of `Liji-results/` beside the input or in your chosen destination. CSV headers record the version and build revision.
 
+## Save and resume an experiment
+
+Choose **Project → Save project** (Ctrl+S) next to your source image or folder. After the first save, Liji writes completed work into a draft in the same `.liji` file. Finish drawing or press Esc before saving. The project menu also lets you restore the manual save or review the previous saved revision. Use **Save as** for a separate copy.
+
+Drag the project into Liji or choose **Open project**. Keep the original images and filenames. The file contains settings, measurements, ROI history and particle edits without embedding the source images. If moved, locate the originals when prompted. Liji checks the pixel hashes, panel bounds and image order before loading. Preview again to recalculate the segmentation. Keep exported results separately.
+
+## Check measurements
+
+1. Set the scale. Under **Measure → Length**, measure a separate reference of known length. Open **Checks** next to Scale and enter the reference length in µm, nm or mm. The last length records the signed difference (measured minus reference) and percentage in `measurements.csv`. This leaves the scale unchanged.
+2. If calibration data are available, enter relative uncertainty in percent for this image. Use k = 1 for standard uncertainty or the supplied coverage factor for expanded uncertainty. Leave the field blank if unknown. With fixed contours, the relative standard contribution is `percent / (100 × k)` for length or D50 and twice that for area to first order. Angles and area fractions are independent of a uniform scale. These contributions exclude segmentation and other sources of error.
+3. Particle exports include `measurement_quality.csv`. Optionally recompute count and D50 one offset step either side of the global threshold. Adaptive or manually edited images are flagged and skipped for this check. For ROI, hover over the area fraction or open `roi.csv` to compare adjacent thresholds. These comparisons describe sensitivity. Sample standard deviation describes particle spread and requires at least two particles.
+
 ## Analyze a region of interest
 
 ![Polygon ROI on a synthetic test image. Teal marks the target pixels.](docs/roi-en.png)
@@ -58,9 +70,9 @@ Choose **Particles → Preview image → Outlines** and zoom in. Use the toolbar
 | Redraw | Pick a particle, trace its new outline and click **Close**. Keep some overlap with the original. |
 | Add | Trace a missed particle with three or more vertices and click **Close**. Both polygon tools count pixel centres and reject overlaps with other labels or masked panel annotations. |
 
-**Ctrl+Z** undoes the last point or edit on this image. **Esc** cancels unfinished input. Edits stay with each image during the session. Shared segmentation settings are locked until all edits are undone or cleared. Calibration and filters remain adjustable. Filters can hide edited particles.
+**Ctrl+Z** undoes the last point or edit on this image. **Esc** cancels unfinished input. Save a project to keep edits for each image. Shared segmentation settings are locked until all edits are undone or cleared. Calibration and filters remain adjustable. Filters can hide edited particles.
 
-**Analyze and export** verifies the original label map before replaying edits. The CSV header records ordered operations, IDs and image or panel coordinates in `particle_edits_xy`. The first click selects the target for Split and Redraw. NPZ stores the corrected `labels` and retained `keep_ids`. Images without retained particles are skipped. Review against the unchanged source and export before opening another dataset.
+**Analyze and export** verifies the original label map before replaying edits. The CSV header records ordered operations, IDs and image or panel coordinates in `particle_edits_xy`. The first click selects the target for Split and Redraw. NPZ stores the corrected `labels` and retained `keep_ids`. Images without retained particles are skipped. Review against the unchanged source and save or export before opening another dataset.
 
 ## Crack width, coating thickness and fibre diameter
 

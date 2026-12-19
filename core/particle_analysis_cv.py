@@ -449,9 +449,7 @@ def astm_grain_size(labels, scaling, keep_ids=None):
 
 
 def print_stats(df, labels=None, scaling=None, keep=None, cal_rel_unc=0.0):
-    """打印统计结果。cal_rel_unc: 标定相对不确定度（如 0.015 = ±1.5%），>0 时
-    额外报告合成不确定度：长度量 u_c = √(u_stat² + (cal_rel·x)²)，U95 = 2·u_c (k=2)；
-    G 值 u(G) = 2.885·cal_rel（N_A ∝ 1/scaling²、l̄ ∝ scaling，推导见 README）。"""
+    """Report the supplied scale component separately from sample variation."""
     from sci_figures import compute_stats
     d = df["equivalent_diameter_area"]
     s = compute_stats(d.values.astype(float))
@@ -459,24 +457,21 @@ def print_stats(df, labels=None, scaling=None, keep=None, cal_rel_unc=0.0):
     print(f"颗粒总数: {s.get('n', 0)}")
     if s.get("n", 0) > 0:
         print(f"等效直径 (D_eq, um):")
-        print(f"  平均值: {s['mean']:.3f} ± {s['std']:.3f}  (σ, n-1)")
+        print(f"  平均值: {s['mean']:.3f} um")
         print(f"  中位数: {s['d50']:.3f}")
         print(f"  最小值: {d.min():.3f}")
         print(f"  最大值: {s['dmax']:.3f}")
         print(f"  D10: {s['d10']:.3f}")
         print(f"  D50: {s['d50']:.3f}")
         print(f"  D90: {s['d90']:.3f}")
-        print(f"  变异系数 CV: {s['cv']:.1f}%")
-        print(f"  95% 置信区间: [{s['ci95_low']:.3f}, {s['ci95_high']:.3f}] um")
+        if s["n"] > 1:
+            print(f"  样本标准差: {s['std']:.3f} um")
+            print(f"  变异系数 CV: {s['cv']:.1f}%")
+            print(f"  均值的 95% 置信区间: [{s['ci95_low']:.3f}, {s['ci95_high']:.3f}] um")
         if cal_rel_unc and cal_rel_unc > 0:
-            n = s["n"]
-            u_stat = s["std"] / np.sqrt(n) if n > 1 else 0.0
-            u_c = float(np.sqrt(u_stat ** 2 + (cal_rel_unc * s["mean"]) ** 2))
-            u_c50 = float(np.sqrt((1.2533 * u_stat) ** 2
-                                  + (cal_rel_unc * s["d50"]) ** 2))
-            print(f"  合成不确定度（含标定 ±{cal_rel_unc * 100:.1f}%，k=2 约 95%）:")
-            print(f"    平均值: {s['mean']:.3f} ± {2 * u_c:.3f} um")
-            print(f"    D50:    {s['d50']:.3f} ± {2 * u_c50:.3f} um")
+            print(f"  标定标准不确定度分量（相对 {cal_rel_unc * 100:.6g}%）")
+            for key in ("mean", "d50"):
+                print(f"    {key}: {cal_rel_unc * s[key]:.6g} um")
         # ASTM E112 晶粒度（仅抛光截面晶粒图有意义）
         if labels is not None and scaling is not None:
             keep_ids = (np.where(keep)[0] + 1).astype(int) if keep is not None else None
@@ -645,7 +640,7 @@ def interactive(gray, scaling, out_dir, stem, image_path=None, cal_rel_unc=0.0):
         "invert": bool(cb_invert.get_status()[0]),
         "adaptive": bool(cb_adaptive.get_status()[0]),
         "drop_border": bool(cb_border.get_status()[0]),
-        "cal_rel_unc": cal_rel_unc,
+        "cal_rel_unc": cal_rel_unc or "",
     })
     csv_path, overlay_path, hist_path = export_results(
         out_dir, stem, gray, state["labels"], df, keep, meta=meta)
@@ -671,9 +666,12 @@ def main():
                         help="保留接触图像边缘的颗粒（默认剔除，截断颗粒面积不准）")
     parser.add_argument("--min-d", type=float, default=0.5, help="最小粒径 um（batch 模式）")
     parser.add_argument("--max-d", type=float, default=20, help="最大粒径 um（默认 20，排除标尺等大块）")
-    parser.add_argument("--cal-unc", type=float, default=1.5,
-                        help="标定相对不确定度 %%（默认 1.5，半高插值法实测离散度；0 = 不报告合成不确定度）")
+    parser.add_argument("--cal-unc", type=float, default=0.0,
+                        help="标定相对标准不确定度 %%（默认未提供，0 不报告）")
     args = parser.parse_args()
+    from math import isfinite
+    if not isfinite(args.cal_unc) or args.cal_unc < 0:
+        parser.error("--cal-unc must be finite and nonnegative")
 
     image_path = Path(args.image)
     if not image_path.exists():
@@ -710,7 +708,7 @@ def main():
             "invert": invert,
             "adaptive": bool(args.adaptive),
             "drop_border": not args.keep_border,
-            "cal_rel_unc": args.cal_unc / 100.0,
+            "cal_rel_unc": args.cal_unc / 100.0 or "",
         })
         csv_path, overlay_path, hist_path = export_results(
             out_dir, stem, gray, labels, df, keep, meta=meta)

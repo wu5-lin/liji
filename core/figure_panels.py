@@ -154,7 +154,7 @@ def analyze_figure(image_path, bar_um, scaling_fallback=None,
             "max_d_um": max_d,
             "watershed": use_watershed,
             "invert": invert,
-            "cal_rel_unc": cal_rel_unc,
+            "cal_rel_unc": cal_rel_unc or "",
         })
         keep_ids = (np.where(keep)[0] + 1).astype(int)
         ann = annotate_overlay(gray, labels, keep_ids)
@@ -196,11 +196,14 @@ def main():
     parser.add_argument("--max-d", type=float, default=20, help="最大粒径 um（默认 20）")
     parser.add_argument("--invert", action="store_true", help="暗颗粒亮背景时反转前景")
     parser.add_argument("--no-watershed", action="store_true", help="关闭分水岭")
-    parser.add_argument("--cal-unc", type=float, default=1.5,
-                        help="标定相对不确定度 %%（默认 1.5；0 = 不报告合成不确定度）")
+    parser.add_argument("--cal-unc", type=float, default=0.0,
+                        help="标定相对标准不确定度 %%（默认未提供，0 不报告）")
     parser.add_argument("--out", default=None, help="输出目录（默认 <图名>_figure_results）")
     parser.add_argument("--cols", type=int, default=2, help="组合图列数（默认 2）")
     args = parser.parse_args()
+    from math import isfinite
+    if not isfinite(args.cal_unc) or args.cal_unc < 0:
+        parser.error("--cal-unc must be finite and nonnegative")
 
     image_path = Path(args.image)
     if not image_path.exists():
