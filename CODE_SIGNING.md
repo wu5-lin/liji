@@ -31,3 +31,14 @@ Download the package and `SHA256SUMS.txt` from the same release. Compare the ful
 | Linux | `sha256sum 'FILE'` |
 
 If a digest differs, stop and [report it privately](SECURITY.md). 校验失败请停止运行并[私下报告](SECURITY.md)。
+
+## Build provenance
+
+After this change, successful desktop workflows on main attest the package files
+after archive verification. Check a downloaded archive with
+`gh attestation verify FILE --repo wu5-lin/liji --signer-workflow wu5-lin/liji/.github/workflows/desktop.yml`.
+Check the source commit against the release tag. This does not replace OS signing
+or apply retroactively to existing packages.
+
+主分支后续桌面构建会在归档检查成功后生成来源证明。用上面的命令验证下载包，
+并核对提交与发行标签。已有安装包不会自动补签，系统签名仍需单独完成。
