@@ -1,5 +1,10 @@
 # Liji releases · 版本记录
 
+## v0.7.1 · 2026-12-26
+
+- 桌面安装包和源码环境升级到 Pillow 13.0.0，修复多项图像处理安全问题。建议旧版用户更新，测量方法保持不变。
+- Desktop builds and source installs use Pillow 13.0.0 to address image processing security issues. We recommend updating older installations. Measurement methods are unchanged.
+
 ## v0.7.0 · 2026-12-19
 
 ### 实验项目与精度复核
