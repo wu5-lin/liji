@@ -164,6 +164,20 @@ def test_native_image_change(tmp_path, window):
         store.restore(other, window.project.doc, "saved")
 
 
+def test_same_clock_exports_keep_both_results(tmp_path, window, monkeypatch):
+    from datetime import datetime
+    from unittest.mock import Mock
+
+    monkeypatch.setattr("batch_output.datetime", Mock(now=lambda: datetime(2026, 1, 1)))
+    records = {0: [Measurement.make("length", ((0, 0), (30, 40)))]}
+    first, _ = export_measurements(window.data, records, None, tmp_path)
+    original = (first / "measurements.csv").read_bytes()
+    second, _ = export_measurements(window.data, records, .1, tmp_path)
+    assert first != second
+    assert (first / "measurements.csv").read_bytes() == original
+    assert (second / "measurements.csv").read_bytes() != original
+
+
 def test_quality_csv(tmp_path, window):
     line = Measurement.make("length", ((0, 0), (30, 40)))
     records = {0: [Reference.check(line, 4), Measurement.make("area", [(0, 0), (30, 0), (30, 40)]),

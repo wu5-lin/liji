@@ -1,7 +1,6 @@
 """Analysis tasks used by the desktop application. No UI access from this module."""
 from dataclasses import dataclass, field, replace
 import csv
-from datetime import datetime
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -16,6 +15,7 @@ from batch_pipeline import BatchSettings, run_batch
 from figure_panels import detect_panels
 from sci_figures import annotate_overlay
 from select_scalebar import detect_scalebar_auto
+from batch_output import desktop_destination
 from liji_version import __version__
 from provenance import get_git_commit, sha1_of_file
 import roi_analysis
@@ -150,7 +150,7 @@ def export(data, settings, output, report):
     data.validate()
     base = Path(output) / "Liji-results"
     base.mkdir(parents=True, exist_ok=True)
-    destination = base / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    destination = desktop_destination(base)
     jobs = list(zip(data.entries, settings, strict=True))
     warnings = []
     count = run_batch(base, jobs, mode="desktop", new_output=destination, progress=report,
@@ -182,7 +182,7 @@ def export_measurements(data, records, scale, output, calibration=None):
     data.validate()
     base = Path(output) / "Liji-results"
     base.mkdir(parents=True, exist_ok=True)
-    destination = base / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    destination = desktop_destination(base)
     hashes = {}
     groups = []
     count = 0

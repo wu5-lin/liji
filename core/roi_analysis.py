@@ -2,7 +2,6 @@
 from dataclasses import dataclass
 from math import ceil, isfinite
 import csv
-from datetime import datetime
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -12,6 +11,7 @@ import numpy as np
 from PIL import Image
 
 from measurements import Measurement
+from batch_output import desktop_destination
 from liji_version import __version__
 from provenance import get_git_commit, sha1_of_file
 
@@ -184,7 +184,7 @@ def export(data, index, result, folder, calibration=None):
                 area_percent_at_threshold_plus_1=100 * result.adjacent_counts[1] / result.valid_px)
     base = Path(folder) / "Liji-results"
     base.mkdir(parents=True, exist_ok=True)
-    destination = base / datetime.now().strftime("%Y%m%d-%H%M%S-%f-ROI")
+    destination = desktop_destination(base, "-ROI")
     with TemporaryDirectory(dir=base, prefix=".liji-export-") as tmp:
         staged = Path(tmp)
         with (staged / "roi.csv").open("x", encoding="utf-8-sig", newline="") as f:

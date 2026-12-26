@@ -2,6 +2,7 @@
 import warnings
 from datetime import datetime
 from pathlib import Path
+from secrets import token_hex
 from tempfile import mkdtemp
 
 
@@ -17,6 +18,12 @@ _SUMMARIES = (
     "combined_figure.png", "combined_figure.pdf",
     "combined_sem_figure.png", "combined_sem_figure.pdf", "combined_sem_figure.tiff",
 )
+
+
+def desktop_destination(base, suffix=""):
+    """The Windows clock may return the same timestamp for consecutive exports."""
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    return base / f"{stamp}-{token_hex(6)}{suffix}"
 
 
 def _artifacts(root):

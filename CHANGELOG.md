@@ -4,6 +4,8 @@
 
 - 桌面安装包和源码环境升级到 Pillow 13.0.0，修复多项图像处理安全问题。建议旧版用户更新，测量方法保持不变。
 - Desktop builds and source installs use Pillow 13.0.0 to address image processing security issues. We recommend updating older installations. Measurement methods are unchanged.
+- 修复 Windows 上快速连续导出偶尔出现的目录重名问题。颗粒、测量和 ROI 导出均保留独立结果。
+- Prevent folder name collisions when exporting particles, measurements or ROI results in quick succession on Windows.
 
 ## v0.7.0 · 2026-12-19
 
