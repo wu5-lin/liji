@@ -8,6 +8,7 @@ from pathlib import Path, PureWindowsPath
 from tempfile import NamedTemporaryFile
 
 from liji_version import __version__
+from batch_plan import groups_for
 from measurements import Measurement
 from quality import Reference, relative
 
@@ -90,6 +91,10 @@ def write(path, doc, token=None):
     require(path.suffix.lower() == ".liji")
     raw = json.dumps(doc, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
     require(len(raw) <= MAX_BYTES)
+    return atomic_write(path, raw, token)
+
+
+def atomic_write(path, raw, token=None):
     f = NamedTemporaryFile(dir=path.parent, delete=False, suffix=".tmp")
     tmp = Path(f.name)
     try:
@@ -133,6 +138,8 @@ def snapshot(h):
                  spacing=m.spacing.value(), auto=r.auto.isChecked(), dark=r.dark.isChecked(),
                  panel_mask=r.panel_mask.isChecked(), level=None if r.auto.isChecked() else r.level.value(),
                  measure_tool=m.kind, roi_tool=r.tool, particle_tool=h.editor.kind)
+    if p.groups:
+        state["groups"] = list(p.groups)
     if r.other_level is not None and 0 < len(h.data.native_gray) < len(h.data.entries):
         state["other_level"] = r.other_level
     # Detach mutable undo stacks and normalize tuples to their on-disk JSON representation.
@@ -151,6 +158,7 @@ def restore(data, doc, key):
     if manifest(data) != doc["images"]:
         raise ValueError("原图或子图已改变，未载入项目 / Source images or panels changed. Project not loaded.")
     state = doc[key]
+    groups_for(state.get("groups", ()), len(data.entries))
     last = len(data.entries) - 1
     active = number(state["index"], 0, last, integer=True)
     require(state["mode"] in ("grains", "geometry", "roi") and

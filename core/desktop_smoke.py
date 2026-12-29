@@ -150,7 +150,35 @@ def run(app, window, report):
             wait()
             window.files.setCurrentIndex(1)
             assert window.roi.level.value() == 30001
-            result.update(ok=True, project_restored=True, mixed_depth=True, commit=get_git_commit())
+            from desktop_batch import capture, apply_plan, GroupDialog, ParticlePlan
+            template = folder / "settings.lijit"
+            capture(window).save(template)
+            window.offset.setValue(14)
+            apply_plan(window, ParticlePlan.read(template))
+            assert window.offset.value() == 0
+            batch = folder / "batch"
+            batch.mkdir()
+            image.save(batch / "first.png")
+            image.save(batch / "second.png")
+            window.load(batch)
+            wait()
+            window.grains_btn.click()
+            window.scale.setText("0.1")
+            dialog = GroupDialog(window)
+            for i, name in enumerate(("A", "B")):
+                dialog.grid.selectRow(i)
+                dialog.name.setText(name)
+                dialog.assign()
+            dialog.commit(False)
+            assert window.project.groups == ("A", "B")
+            window.export()
+            wait()
+            with (window.last_result / "sample_comparison.csv").open(encoding="utf-8-sig") as f:
+                assert [r["particles"] for r in csv.DictReader(f)] == ["4", "4"]
+            assert (window.last_result / "sample_comparison.png").is_file()
+            assert (window.last_result / "sample_comparison.pdf").is_file()
+            result.update(ok=True, project_restored=True, mixed_depth=True, grouped_export=True,
+                          commit=get_git_commit())
     except Exception:
         result.update(error=traceback.format_exc(), details=window.errors)
     with report.open("x", encoding="utf-8") as handle:

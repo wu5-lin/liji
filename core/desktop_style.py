@@ -92,4 +92,8 @@ QMenu::item { padding: 8px 16px; border-radius: 5px; }
 QMenu::item:selected { background: #E2F4EE; color: #0C6A5F; }
 QMenu::item:disabled { color: #93A0A7; }
 QMenu::separator { height: 1px; background: #E3EBEF; margin: 4px 8px; }
+QTableWidget { background: white; alternate-background-color: #F5F9FA; gridline-color: #E0EAED;
+  border: 1px solid #D6E3E7; selection-background-color: #CBEDE6; selection-color: #124B44; }
+QHeaderView::section { background: #E4F1F0; color: #145C55; font-weight: 600;
+  border: none; padding: 6px; }
 """

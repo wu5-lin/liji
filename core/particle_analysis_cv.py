@@ -226,7 +226,7 @@ def split_connected(mask, use_watershed=True, split_min_area=SPLIT_MIN_AREA_PX,
     return out
 
 
-def analyze(mask, labels, scaling, min_d, max_d, drop_border=True, gray=None):
+def analyze(mask, labels, scaling, min_d, max_d, drop_border=True, gray=None, *, diameters_only=False):
     """
     统计颗粒特征（一次性 regionprops，避免逐标签全图扫描）。
     drop_border=True 时剔除接触图像边缘的颗粒（截断颗粒面积不准，
@@ -240,7 +240,7 @@ def analyze(mask, labels, scaling, min_d, max_d, drop_border=True, gray=None):
     if n == 0:
         return pd.DataFrame(), keep
     rows = []
-    for props in regionprops(labels.astype(np.int32), intensity_image=gray):
+    for props in regionprops(labels.astype(np.int32, copy=False), intensity_image=gray):
         i = props.label
         area_px = props.area
         d_px = 2.0 * (area_px / np.pi) ** 0.5
@@ -252,14 +252,16 @@ def analyze(mask, labels, scaling, min_d, max_d, drop_border=True, gray=None):
         if drop_border and touches_border:
             continue
         # 比例尺条：亮色、实心（extent 高）、细长（宽高比大）
-        if gray is not None:
+        if gray is not None and props.extent > 0.90:
             major = max(props.axis_major_length, 1e-6)
             aspect = major / max(props.axis_minor_length, 1e-6)
-            if (props.extent > 0.90 and aspect > 3.0
-                    and props.intensity_mean > 200):
+            if aspect > 3.0 and props.intensity_mean > 200:
                 continue
 
         keep[i - 1] = True
+        if diameters_only:
+            rows.append({"equivalent_diameter_area": d_um})
+            continue
         # solidity：OpenCV 凸包栅格化（比 skimage 快 ~20 倍，定义一致）
         rh, cw = bb[2] - bb[0], bb[3] - bb[1]
         pts = (props.coords[:, ::-1] - [bb[1], bb[0]]).astype(np.float32)
@@ -268,6 +270,8 @@ def analyze(mask, labels, scaling, min_d, max_d, drop_border=True, gray=None):
         cv2.fillPoly(canvas, [hull.astype(np.int32)], 1)
         convex_area = int(cv2.countNonZero(canvas))
         solidity = area_px / convex_area if convex_area > 0 else 1.0
+        perimeter = props.perimeter
+        cx, cy = props.centroid
         rows.append({
             "mask_index": i - 1,
             "area": area_px * scaling ** 2,
@@ -278,12 +282,12 @@ def analyze(mask, labels, scaling, min_d, max_d, drop_border=True, gray=None):
             "axis_minor_length": props.axis_minor_length * scaling,
             "eccentricity": props.eccentricity,
             "solidity": float(solidity),
-            "perimeter": props.perimeter * scaling,
-            "perimeter_px": props.perimeter,
+            "perimeter": perimeter * scaling,
+            "perimeter_px": perimeter,
             "extent": props.extent,
             "touches_border": touches_border,
-            "centroid-0": props.centroid[0],
-            "centroid-1": props.centroid[1],
+            "centroid-0": cx,
+            "centroid-1": cy,
             "bbox-0": bb[0],
             "bbox-1": bb[1],
             "bbox-2": bb[2],

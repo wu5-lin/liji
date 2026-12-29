@@ -4,9 +4,9 @@
 
 ## Current status / 当前状态
 
-Liji v0.7.2 has unsigned Windows binaries, no Apple Developer ID signature or notarization for macOS, and no detached Linux signature. The maintainer has applied to SignPath Foundation. Approval is unconfirmed. Check the release notes for each version.
+Liji v0.8.0 has unsigned Windows binaries, no Apple Developer ID signature or notarization for macOS, and no detached Linux signature. The maintainer has applied to SignPath Foundation. Approval is unconfirmed. Check the release notes for each version.
 
-v0.7.2 的 Windows 文件尚未签名，macOS 版未经 Developer ID 签名或公证，Linux 版未提供独立签名。已提交 SignPath Foundation 申请，尚未确认获批。各版本以对应发布说明为准。
+v0.8.0 的 Windows 文件尚未签名，macOS 版未经 Developer ID 签名或公证，Linux 版未提供独立签名。已提交 SignPath Foundation 申请，尚未确认获批。各版本以对应发布说明为准。
 
 ## Responsibilities / 职责
 

@@ -1,5 +1,23 @@
 # Liji releases · 版本记录
 
+## v0.8.0 · 2026-12-29
+
+### 批量分析模板与样品对比
+
+- 打开图像后，在「粒径分析 → 批量」保存或应用 `.lijit` 模板。复用筛选、分割和阈值敏感性设置。模板不带标定、修正和样品信息。请先核对比例尺。
+- 打开文件夹或组合图，为图片或子图分组，点击「对比并导出」。查看组间统计、逐图明细及 PNG/PDF 累积分布图。按筛选后颗粒数合并，未分组图片不会参与对比。分组随 `.liji` 项目保存。
+- 对比复用已有测量。相邻阈值复算共享预处理并跳过不需要的形状指标。仍可离线使用，无新增运行依赖。
+
+### Batch templates and sample comparison
+
+- Under **Particles → Batch**, save or apply a `.lijit` template for filters, segmentation and sensitivity. Check calibration separately. Templates exclude scale, edits and sample data.
+- Group folder images or panels and choose **Compare and export**. Review pooled particle statistics, image membership and cumulative distributions in PNG and PDF. Unassigned images are excluded from comparisons. Save a `.liji` project to retain assignments.
+- Comparisons reuse the retained diameters. Threshold checks share preprocessing and skip unnecessary shape measurements. Fully offline with no new runtime dependencies.
+
+运行新版安装程序或解压到新目录。Windows 未签名，macOS 未经 Developer ID 签名和公证，Linux 无独立签名。
+
+Run the installer or extract to a new folder. Windows builds are unsigned. macOS builds lack Developer ID signing and notarization. Linux archives have no detached signature. Verify `SHA256SUMS.txt`. [Code signing policy](https://github.com/wu5-lin/liji/blob/main/CODE_SIGNING.md) · [Privacy](https://github.com/wu5-lin/liji/blob/main/PRIVACY.md)
+
 ## v0.7.2 · 2026-12-29
 
 - 混合分析 8 位和 16 位图像时，ROI 自动或手动阈值按位深分别保留。修复在其他标签页切图后项目可能无法重开的情况。旧版项目中误留在 8 位图上的高阈值会恢复到 16 位图，8 位图改用自动阈值。请复核后导出。

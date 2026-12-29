@@ -146,14 +146,14 @@ def preview(rgb, settings):
     return Preview(gray, labels, candidates, settings, base)
 
 
-def export(data, settings, output, report):
+def export(data, settings, output, report, groups=()):
     data.validate()
     base = Path(output) / "Liji-results"
     base.mkdir(parents=True, exist_ok=True)
     destination = desktop_destination(base)
     jobs = list(zip(data.entries, settings, strict=True))
     warnings = []
-    count = run_batch(base, jobs, mode="desktop", new_output=destination, progress=report,
+    count = run_batch(base, jobs, mode="desktop", new_output=destination, progress=report, groups=groups,
                       log=lambda line: warnings.append(line) if line.startswith("[警告]") else None)
     if not count:
         raise ValueError("没有符合条件的颗粒，请检查参数 / No particles passed the filters.")

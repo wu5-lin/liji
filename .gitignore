@@ -14,6 +14,7 @@ Liji-results/
 *_figure_results/
 batch_config.json
 *.liji
+*.lijit
 
 # 测试/研究数据（真实电镜图，避免入库外泄）
 test_sem.png

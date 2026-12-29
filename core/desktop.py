@@ -20,6 +20,7 @@ from desktop_style import STYLE
 from desktop_measure import MeasurePanel
 from desktop_particles import ParticleEditor
 from desktop_project import Project
+import desktop_batch
 from desktop_quality import review
 from desktop_roi import RoiPanel
 from liji_version import __version__
@@ -378,7 +379,10 @@ class MainWindow(QMainWindow):
         self.filter_layout = box
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(12)
-        box.addLayout(self._section("颗粒筛选", "Particle filters", "sliders"))
+        filters = self._section("颗粒筛选", "Filters", "sliders")
+        self.batch_btn = self.button("批量 ▾", "Batch ▾", lambda: desktop_batch.batch_menu(self), "link")
+        filters.addWidget(self.batch_btn)
+        box.addLayout(filters)
         fields = QGridLayout()
         fields.setHorizontalSpacing(12)
         fields.setVerticalSpacing(6)
@@ -546,6 +550,12 @@ class MainWindow(QMainWindow):
             self.scale_help.setText(self.t("可直接输入比例尺，或用图中标尺标定。", "Enter a scale or use the image’s scale bar."))
         self.preview_btn.setEnabled(loaded)
         self.export_btn.setEnabled(loaded)
+        self.batch_btn.setEnabled(loaded and not self.project.pending)
+        n_groups = len(set(self.project.groups) - {""})
+        self.batch_btn.setText(self.t(f"{n_groups} 组 ▾", f"{n_groups} groups ▾") if n_groups
+                               else self.t("批量 ▾", "Batch ▾"))
+        self.export_btn.setText(self.t("对比并导出", "Compare and export") if n_groups
+                                else self.t("分析并导出", "Analyze and export"))
         name = str(self.output) if self.output else self.t("默认保存到图片旁", "Beside source")
         self.destination.setToolTip(name)
         self.destination.setText(self.destination.fontMetrics().elidedText(name, Qt.TextElideMode.ElideMiddle, 165))
@@ -603,7 +613,7 @@ class MainWindow(QMainWindow):
             dirty = not self.project.autosave() or self.project.pending
         else:
             dirty = (self.measure.dirty or self.editor.dirty or self.project.pending
-                     or any(self.roi.history.values()) or self.project.calibration)
+                     or any(self.roi.history.values()) or self.project.calibration or self.project.groups)
         if self.test or not dirty:
             return True
         buttons = QMessageBox.StandardButton
@@ -835,11 +845,8 @@ class MainWindow(QMainWindow):
         if not scaling:
             self.scale.setFocus()
             return None
-        common = dict(scaling=scaling, min_d=self.min_d.value(), max_d=self.max_d.value(),
-                      offset=0 if self.adaptive.isChecked() else self.offset.value(),
-                      invert=self.invert.isChecked(), adaptive=self.adaptive.isChecked(),
-                      watershed=self.ws.isChecked(), drop_border=self.border.isChecked())
         try:
+            common = dict(scaling=scaling, **desktop_batch.capture(self).options())
             return [self.project.settings(i, self.editor.settings(i, self.data.settings(i, common, {})))
                     for i in indices]
         except ValueError as exc:
@@ -890,7 +897,8 @@ class MainWindow(QMainWindow):
             self.cancel_line()
             folder = self.output or (self.source if self.source.is_dir() else self.source.parent)
             data = self.data
-            self.start(lambda jobs, report: jobs.export(data, settings, folder, report), self.exported)
+            groups = self.project.groups
+            self.start(lambda jobs, report: jobs.export(data, settings, folder, report, groups), self.exported)
 
     def exported(self, result):
         self.last_result, count, warnings = result
@@ -902,6 +910,8 @@ class MainWindow(QMainWindow):
                          f"Exported {count}/{total}. Open the results folder on the right."))
         if warnings and not self.test:
             QMessageBox.warning(self, "Liji", "\n".join(warnings))
+        if self.project.groups and not self.test:
+            desktop_batch.show_results(self, self.last_result)
 
     def reveal(self):
         if self.last_result and not QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.last_result))):

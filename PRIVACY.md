@@ -1,6 +1,6 @@
 # Privacy notice · 隐私声明
 
-2026-12-29 · Liji v0.7.2 · [Project / 项目](https://lw.jalen.ccwu.cc/liji/)
+2026-12-29 · Liji v0.8.0 · [Project / 项目](https://lw.jalen.ccwu.cc/liji/)
 
 ## Desktop and command line / 桌面与命令行
 
@@ -15,6 +15,10 @@ Exports go to the chosen directory or beside the input. Depending on the operati
 Saving a project creates a local, unencrypted `.liji` file with source names, pixel hashes, settings, coordinates, edits and reference values. The same file can contain an automatic draft and a previous revision. It does not embed the original images. Check all revisions before sharing.
 
 保存项目会在本机生成未加密的 `.liji` 文件，包含原图名称、像素哈希、参数、坐标、修正操作和参考值。同一文件还可能包含自动草稿和上一版记录，不嵌入原图。分享前请检查各版本中的信息。
+
+Particle templates (`.lijit`) contain analysis settings and version information. Projects and comparison tables may contain sample names. Check group names before sharing.
+
+粒径模板（`.lijit`）只含分析参数和版本信息。项目及对比表可能包含样品名称，分享前请检查组名。
 
 ## Websites and support / 网站与反馈
 

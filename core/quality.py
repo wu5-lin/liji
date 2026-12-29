@@ -64,10 +64,14 @@ def particle_report(stem, gray, df, settings):
         row["sensitivity"] = "adaptive" if settings.adaptive else "manual_edits"
         return row
     row["sensitivity"] = "otsu_offset"
+    import particle_analysis_cv as cv
+    prepared, _ = settings.prepare(gray)
+    filtered = cv.preprocess(prepared)
     for delta, key in ((-1, "minus_1"), (1, "plus_1")):
         changed = replace(settings, offset=settings.offset + delta)
-        labels, candidates = changed.analyze_image(gray)
-        other = changed.select(candidates, labels)[0]
+        labels = changed.segment(filtered)
+        other, _ = cv.analyze(prepared, labels, settings.scaling, settings.min_d, settings.max_d,
+                              drop_border=settings.drop_border, gray=prepared, diameters_only=True)
         row["n_" + key] = len(other)
         if len(other):
             row["d50_" + key + "_um"] = median(other["equivalent_diameter_area"])

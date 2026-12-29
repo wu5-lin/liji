@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QFileDialog, QMenu, QMessageBox
 
 from liji_version import __version__
 from quality import relative
+from batch_plan import groups_for
 import project_store as store
 
 
@@ -25,6 +26,7 @@ class Project:
         self.doc = {}
         self.calibration = {}
         self.sensitivity = False
+        self.groups = ()
         self.save_error = False
         self.title()
 
@@ -215,6 +217,7 @@ class Project:
         h.roi.history = regions
         self.path, self.doc, self.token = path, doc, token
         self.calibration, self.sensitivity = calibration, state["sensitivity"]
+        self.groups = groups_for(state.get("groups", ()), len(data.entries))
         self.title()
         h.refresh()
         h.note(h.t("项目已载入。预览时将从原图重新计算。", "Project loaded. Preview to recompute from source."))

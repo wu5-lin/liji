@@ -27,6 +27,16 @@ The Windows and macOS builds have no commercial signing certificate or Apple not
 3. Choose **Preview image**. Switch between **Original** and **Outlines**, zoom with the wheel or the **− / +** buttons, and drag to pan. Click an outlined particle to exclude it. **Undo** restores it. On wider windows, hover over the size distribution to see the diameter range and particle count in each bin. The histogram and percentiles reflect the particles currently included. After adjusting the filters, preview again.
 4. Choose **Analyze and export**, then **Show results**. Each run creates a new timestamped subfolder of `Liji-results/` beside the input or in your chosen destination. CSV headers record the version and build revision.
 
+## Reuse settings and compare samples
+
+1. Open a folder of images with the **same pixel size**, or open a composite in Multi-panel mode for separate calibration. Confirm the scale and preview outlines.
+2. Under **Particles → Batch**, save a `.lijit` template. Load it on another dataset to reuse diameter limits, offset, polarity, watershed, adaptive threshold, edge filtering and sensitivity. Check scale separately. Existing manual edits block changes to segmentation.
+3. Choose **Compare samples**, select rows with Shift or Ctrl (Command on Mac), enter a name and click **Assign**. Repeat for 2–40 groups. Use **Compare and export** to open the summary. Clear all and apply to return to ordinary export. Save a project to retain assignments.
+
+`sample_members.csv` lists included, unassigned and empty images with scale, count and D50. Unassigned images are still analyzed. `sample_comparison.csv` maps group IDs to names, field counts, particle counts, D10/D50/D90, mean, sample SD and CV. Each retained particle has equal weight, so fields with more particles contribute more. These descriptive statistics do not test differences between independent specimens. Avoid overlapping fields.
+
+The PNG and PDF curves show the percentage of retained particles at or below each diameter. A group with no retained particles has blank statistics. With fewer than two populated groups only the comparison tables are produced. If all images are empty the run produces no output.
+
 ## Save and resume an experiment
 
 Choose **Project → Save project** (Ctrl+S) next to your source image or folder. After the first save, Liji writes completed work into a draft in the same `.liji` file. Finish drawing or press Esc before saving. The project menu also lets you restore the manual save or review the previous saved revision. Use **Save as** for a separate copy.

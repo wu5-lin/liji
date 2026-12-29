@@ -368,14 +368,15 @@ def compute_stats(d):
         ci_half = tval * std / np.sqrt(n)
     else:
         ci_half = 0.0
+    q10, q50, q90 = np.quantile(d, (.10, .50, .90))
     return {
         "n": n,
         "mean": mean,
         "std": std,
         "cv": cv,
-        "d10": float(np.quantile(d, 0.10)),
-        "d50": float(np.quantile(d, 0.50)),
-        "d90": float(np.quantile(d, 0.90)),
+        "d10": float(q10),
+        "d50": float(q50),
+        "d90": float(q90),
         "dmax": float(d.max()),
         "ci95_half": ci_half,
         "ci95_low": mean - ci_half,

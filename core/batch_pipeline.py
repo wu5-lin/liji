@@ -119,7 +119,7 @@ def apply_point_removals(df, keep, pts):
     return df, keep
 
 
-def _export_entry(staged, entry, settings, mode, log, reports):
+def _export_entry(staged, entry, settings, mode, log, reports, group=""):
     stem, rgb, source, panel = entry
     gray = cv.to_grayscale(rgb)
     labels, candidates = settings.analyze_image(gray)
@@ -141,6 +141,9 @@ def _export_entry(staged, entry, settings, mode, log, reports):
                   entry=stem)
     if settings.cal_rel_unc:
         params["cal_input_k"] = settings.cal_k
+    if group:
+        from batch_plan import csv_text
+        params["sample_group"] = csv_text(group)
     if mode == "desktop":
         from quality import particle_report
         reports.append(particle_report(stem, gray, df, settings))
@@ -166,22 +169,27 @@ def _export_entry(staged, entry, settings, mode, log, reports):
 
 
 def run_batch(folder, jobs, *, mode, cols=2, single=False, progress=print, log=print,
-              new_output=None):
+              new_output=None, groups=()):
     """jobs 为 (图片条目, BatchSettings) 的序列。无有效颗粒时保留上次结果。"""
     if cols < 1:
         raise ValueError("组合图列数必须大于 0")
     if single and len(jobs) != 1:
         raise ValueError("单图导出只能指定一个对象")
-    datas, anns, reports = [], [], []
+    from batch_plan import groups_for
+    names = groups_for(groups, len(jobs))
+    datas, anns, reports, samples = [], [], [], []
     with TemporaryDirectory(dir=folder, prefix=".liji-export-") as tmp:
         staged = Path(tmp)
         for i, (entry, settings) in enumerate(jobs, 1):
             stem = entry[0]
             progress(f"处理中 {i}/{len(jobs)}: {stem}")
             try:
-                result = _export_entry(staged, entry, settings, mode, log, reports)
+                group = names[i - 1] if names else ""
+                result = _export_entry(staged, entry, settings, mode, log, reports, group)
             except Exception as exc:
                 raise RuntimeError(f"{stem} 导出失败: {exc}") from exc
+            if names:
+                samples.append((stem, group, settings.scaling, result[0] if result else np.empty(0)))
             if result is None:
                 continue
             d, ann = result
@@ -191,6 +199,10 @@ def run_batch(folder, jobs, *, mode, cols=2, single=False, progress=print, log=p
 
         if not datas:
             return 0
+        if samples:
+            from sample_compare import export_comparison
+            if not export_comparison(staged, samples):
+                log("[警告] 有效组不足两组，仅导出表格 / Fewer than two populated groups. Tables only.")
         if reports:
             with (staged / "measurement_quality.csv").open("x", encoding="utf-8-sig", newline="") as f:
                 writer = csv.DictWriter(f, fieldnames=list(reports[0]))
