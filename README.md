@@ -41,6 +41,8 @@ Drag the project into Liji or choose **Open project**. Keep the original images 
 
 ## Analyze a region of interest
 
+In mixed folders, 8-bit and 16-bit images keep separate threshold settings. Each depth starts in automatic mode in a fresh session. A manual threshold applies to images of the same depth. Save the project to retain both settings. If the title bar reports an auto-save failure, use **Project → Save as** to preserve a copy.
+
 ![Polygon ROI on a synthetic test image. Teal marks the target pixels.](docs/roi-en.png)
 
 1. Choose **ROI**. Use the whole image, click opposite corners for a rectangle or mark vertices in order and close the polygon. Each image keeps a separate selection. Drawing a new one replaces its exclusions. Undo reverses the last edit and Esc cancels unfinished input.

@@ -129,7 +129,28 @@ def run(app, window, report):
             window.preview_btn.click()
             wait()
             assert len(window.filtered) == 3
-            result.update(ok=True, project_restored=True, commit=get_git_commit())
+            mixed = folder / "mixed"
+            mixed.mkdir()
+            image.save(mixed / "a.png")
+            Image.fromarray(np.arange(65536, dtype=np.uint16).reshape(256, 256)).save(mixed / "b.tif")
+            window.load(mixed)
+            wait()
+            window.roi_btn.click()
+            window.roi.auto.setChecked(False)
+            window.roi.level.setValue(89)
+            window.files.setCurrentIndex(1)
+            window.roi.auto.setChecked(False)
+            window.roi.level.setValue(30001)
+            window.geometry_btn.click()
+            window.files.setCurrentIndex(0)
+            assert window.roi.level.value() == 89
+            mixed_project = folder / "mixed.liji"
+            assert window.project.save(mixed_project)
+            window.load(mixed_project)
+            wait()
+            window.files.setCurrentIndex(1)
+            assert window.roi.level.value() == 30001
+            result.update(ok=True, project_restored=True, mixed_depth=True, commit=get_git_commit())
     except Exception:
         result.update(error=traceback.format_exc(), details=window.errors)
     with report.open("x", encoding="utf-8") as handle:

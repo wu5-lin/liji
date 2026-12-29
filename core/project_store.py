@@ -62,6 +62,30 @@ def read(path):
     return doc, hashlib.sha256(raw).digest()
 
 
+def revision(document, state, *, draft):
+    """Build a new revision without changing the in-memory baseline on write failure."""
+    validate_scale(state)
+    result = dict(document, version=__version__)
+    result.pop("draft", None)
+    if draft:
+        if state != document["saved"]:
+            result["draft"] = state
+    else:
+        if "saved" in document and state != document["saved"]:
+            result["previous"] = document["saved"]
+        result["saved"] = state
+    return result
+
+
+def unchanged(path, token):
+    try:
+        with path.open("rb") as stream:
+            return (os.fstat(stream.fileno()).st_size <= MAX_BYTES
+                    and hashlib.file_digest(stream, "sha256").digest() == token)
+    except FileNotFoundError:
+        return False
+
+
 def write(path, doc, token=None):
     require(path.suffix.lower() == ".liji")
     raw = json.dumps(doc, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
@@ -73,7 +97,7 @@ def write(path, doc, token=None):
             f.write(raw)
             f.flush()
             os.fsync(f.fileno())
-        if token is not None and (not path.exists() or read(path)[1] != token):
+        if token is not None and not unchanged(path, token):
             raise ValueError("磁盘上的项目已改变，请另存为 / Project changed on disk. Save as a new file.")
         os.replace(tmp, path)
     finally:
@@ -109,6 +133,8 @@ def snapshot(h):
                  spacing=m.spacing.value(), auto=r.auto.isChecked(), dark=r.dark.isChecked(),
                  panel_mask=r.panel_mask.isChecked(), level=None if r.auto.isChecked() else r.level.value(),
                  measure_tool=m.kind, roi_tool=r.tool, particle_tool=h.editor.kind)
+    if r.other_level is not None and 0 < len(h.data.native_gray) < len(h.data.entries):
+        state["other_level"] = r.other_level
     # Detach mutable undo stacks and normalize tuples to their on-disk JSON representation.
     return json.loads(json.dumps(state, allow_nan=False))
 
@@ -140,7 +166,16 @@ def restore(data, doc, key):
     number(state["lines"], 0, 4, integer=True)
     number(state["spacing"], 1, 999, integer=True)
     if not state["auto"]:
-        number(state["level"], 0, 65535 if active in data.native_gray else 255, integer=True)
+        native = active in data.native_gray
+        if not native and "other_level" not in state and number(state["level"], 0, 65535, integer=True) > 255:
+            # Older builds could leave a 16-bit value on an 8-bit image in another tab.
+            # Preserve that value and require a fresh threshold for the active image.
+            require(state["mode"] != "roi" and data.native_gray)
+            state = dict(state, auto=True, other_level=state["level"], level=None)
+        else:
+            number(state["level"], 0, 65535 if native else 255, integer=True)
+    if "other_level" in state:
+        number(state["other_level"], 0, 255 if active in data.native_gray else 65535, integer=True)
 
     records, regions, history, calibration = {}, {}, {}, {}
     for name, image in state["images"].items():

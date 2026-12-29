@@ -1,6 +1,6 @@
 # Privacy notice · 隐私声明
 
-2026-12-19 · Liji v0.7.0 · [Project / 项目](https://lw.jalen.ccwu.cc/liji/)
+2026-12-29 · Liji v0.7.2 · [Project / 项目](https://lw.jalen.ccwu.cc/liji/)
 
 ## Desktop and command line / 桌面与命令行
 

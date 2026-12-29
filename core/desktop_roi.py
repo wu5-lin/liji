@@ -57,6 +57,8 @@ class RoiPanel(QWidget):
         self.level = OffsetInput()
         self.level.setRange(0, 255)
         self.level.setValue(127)
+        self.depth = 8
+        self.other_level = None
         self.level.setFixedWidth(97)
         self.level.valueChanged.connect(self.invalidate)
         cut.addWidget(self.level)
@@ -133,8 +135,29 @@ class RoiPanel(QWidget):
                 h.ready()
             h.refresh()
 
+    def sync_depth(self, *, new_source=False):
+        """Keep manual thresholds in their own native range even outside the ROI tab."""
+        h = self.host
+        depth = 16 if h.data and h.index in h.data.native_gray else 8
+        if new_source:
+            self.other_level = None
+        if depth == self.depth:
+            return
+        previous = None if self.auto.isChecked() else self.level.value()
+        self.level.blockSignals(True)
+        self.auto.blockSignals(True)
+        try:
+            self.auto.setChecked(self.other_level is None)
+            self.level.setMaximum(2**depth - 1)
+            self.level.setValue(self.other_level if self.other_level is not None else 127)
+        finally:
+            self.auto.blockSignals(False)
+            self.level.blockSignals(False)
+        self.depth, self.other_level = depth, None if new_source else previous
+
     def refresh(self):
         h = self.host
+        self.sync_depth()
         active = h.roi_btn.isChecked()
         loaded = bool(h.data)
         self.setVisible(active)
@@ -160,12 +183,11 @@ class RoiPanel(QWidget):
                 "poly": ("沿边界取点后闭合。Esc 取消。", "Trace a boundary and close it. Esc cancels."),
                 "exclude": ("点两个对角排除标尺或文字，可重复。", "Click opposite corners to exclude a label. Repeat as needed.")}
         self.instructions.setText(h.t(*hint[self.tool]))
-        bits = 16 if loaded and h.index in h.data.native_gray else 8
-        self.level.blockSignals(True)
-        self.level.setMaximum(2**bits-1)
+        bits = self.depth
         if self.auto.isChecked() and self.result is not None:
+            self.level.blockSignals(True)
             self.level.setValue(self.result.threshold)
-        self.level.blockSignals(False)
+            self.level.blockSignals(False)
         self.level.setEnabled(not self.auto.isChecked())
         sign = "≤" if self.dark.isChecked() else ">"
         self.rule.setText(h.t(f"目标灰度 {sign}  ·  {bits} 位", f"Gray {sign}  ·  {bits}-bit"))

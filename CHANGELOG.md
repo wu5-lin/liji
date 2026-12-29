@@ -1,5 +1,16 @@
 # Liji releases · 版本记录
 
+## v0.7.2 · 2026-12-29
+
+- 混合分析 8 位和 16 位图像时，ROI 自动或手动阈值按位深分别保留。修复在其他标签页切图后项目可能无法重开的情况。旧版项目中误留在 8 位图上的高阈值会恢复到 16 位图，8 位图改用自动阈值。请复核后导出。
+- 关闭或切换图片前可直接保存实验进度。未画完的取点仍需先完成或取消。自动保存失败会在标题栏提示，另存时默认使用副本名。分离项目版本管理与界面逻辑，检查磁盘冲突时无需重复解析整个项目。
+- ROI threshold modes and values now persist separately for 8-bit and 16-bit images. Switching images outside the ROI tab no longer leaves a project unreadable. For affected legacy mixed-depth projects, Liji moves out-of-range thresholds back to 16-bit images and uses automatic thresholding for 8-bit images. Review before export.
+- Save completed work before closing or switching sources. Finish or cancel pending points first. The title bar flags failed auto-saves. Save As suggests a separate copy. Revision management is independent of the UI, and conflict checks avoid reparsing the entire file.
+
+运行新版安装程序或解压到新目录。Windows 未签名，macOS 未经 Developer ID 签名和公证，Linux 无独立签名。
+
+Run the installer or extract to a new folder. Windows builds are unsigned. macOS builds lack Developer ID signing and notarization. Linux archives have no detached signature. Verify `SHA256SUMS.txt`. [Code signing policy](https://github.com/wu5-lin/liji/blob/main/CODE_SIGNING.md) · [Privacy](https://github.com/wu5-lin/liji/blob/main/PRIVACY.md)
+
 ## v0.7.1 · 2026-12-26
 
 - 桌面安装包和源码环境升级到 Pillow 13.0.0，修复多项图像处理安全问题。建议旧版用户更新，测量方法保持不变。

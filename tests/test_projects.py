@@ -164,6 +164,91 @@ def test_native_image_change(tmp_path, window):
         store.restore(other, window.project.doc, "saved")
 
 
+def test_mixed_depth_switches_outside_roi_and_reopens(tmp_path, window):
+    Image.fromarray(np.arange(65536, dtype=np.uint16).reshape(256, 256)).save(tmp_path / "z.tif")
+    window.loaded(tmp_path, open_data(tmp_path))
+    assert set(window.data.native_gray) == {1}
+    roi = window.roi
+    window.roi_btn.click()
+    roi.auto.setChecked(False)
+    roi.level.setValue(87)
+    window.files.setCurrentIndex(1)
+    assert roi.auto.isChecked() and roi.level.maximum() == 65535
+    roi.auto.setChecked(False)
+    roi.level.setValue(30001)
+    window.geometry_btn.click()
+    window.files.setCurrentIndex(0)
+    assert not roi.auto.isChecked() and roi.level.value() == 87
+    path = tmp_path / "mixed.liji"
+    assert window.project.save(path)
+    window.load(path)
+    wait(window)
+    assert not window.errors and roi.level.value() == 87
+    window.files.setCurrentIndex(1)
+    window.roi_btn.click()
+    assert roi.level.value() == 30001 and not roi.auto.isChecked()
+    roi.preview()
+    wait(window)
+    assert roi.result.target_px == 65535 - 30001
+    window.files.setCurrentIndex(0)
+    roi.auto.setChecked(True)
+    assert window.project.autosave()
+    window.load(path)
+    wait(window)
+    assert not window.errors and roi.auto.isChecked()
+    window.files.setCurrentIndex(1)
+    assert not roi.auto.isChecked() and roi.level.value() == 30001
+
+
+def test_legacy_mixed_depth_project(tmp_path, window):
+    Image.fromarray(np.ones((32, 32), dtype=np.uint16)).save(tmp_path / "z.tif")
+    window.loaded(tmp_path, open_data(tmp_path))
+    path = tmp_path / "old.liji"
+    assert window.project.save(path)
+    doc, token = store.read(path)
+    doc["saved"].update(level=1400, auto=False, mode="geometry")
+    store.write(path, doc, token)
+    window.load(path)
+    wait(window)
+    assert not window.errors and window.roi.auto.isChecked()
+    window.files.setCurrentIndex(1)
+    assert window.roi.level.value() == 1400
+
+
+def test_discard_choices_and_draft_conflict(window, monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QMessageBox
+    buttons = QMessageBox.StandardButton
+    window.test = False
+    window.geometry_btn.click()
+    window.click_view(10, 20)
+    choices = []
+
+    def prompt(parent, title, message, options, default):
+        choices.append(options)
+        return answer
+
+    monkeypatch.setattr(QMessageBox, "question", prompt)
+    answer = buttons.Cancel
+    assert not window.allow_discard() and not choices[-1] & buttons.Save
+    window.click_view(100, 20)
+    assert not window.allow_discard() and choices[-1] & buttons.Save
+    answer = buttons.Discard
+    assert window.allow_discard()
+    answer = buttons.Save
+    with monkeypatch.context() as ctx:
+        ctx.setattr(window.project, "save", lambda **kw: False)
+        assert not window.allow_discard()
+    window.test = True
+    path = tmp_path / "experiment.liji"
+    assert window.project.save(path)
+    path.write_bytes(b"external change")
+    window.scale.setText("1")
+    assert not window.project.autosave() and window.project.save_error
+    assert path.read_bytes() == b"external change"
+    assert window.project.save(tmp_path / "copy.liji") and not window.project.save_error
+    assert path.read_bytes() == b"external change"
+
+
 def test_same_clock_exports_keep_both_results(tmp_path, window, monkeypatch):
     from datetime import datetime
     from unittest.mock import Mock

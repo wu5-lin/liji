@@ -25,13 +25,16 @@ class Project:
         self.doc = {}
         self.calibration = {}
         self.sensitivity = False
+        self.save_error = False
         self.title()
 
     def title(self):
         name = ""
         if self.path:
             name = "    ·    " + self.path.name
-            if "draft" in self.doc:
+            if self.save_error:
+                name += self.host.t("   (自动保存失败)", "   (auto-save failed)")
+            elif "draft" in self.doc:
                 name += self.host.t("   (自动草稿)", "   (auto-saved draft)")
         self.host.setWindowTitle(f"Liji   v{__version__}" + name)
 
@@ -87,17 +90,15 @@ class Project:
         try:
             state = store.snapshot(h)
             if state != self.doc.get("draft", self.doc["saved"]):
-                store.validate_scale(state)
-                doc = dict(self.doc, version=__version__)
-                if state == doc["saved"]:
-                    doc.pop("draft", None)
-                else:
-                    doc["draft"] = state
+                doc = store.revision(self.doc, state, draft=True)
                 self.token = store.write(self.path, doc, self.token)
                 self.doc = doc
+            self.save_error = False
             self.title()
             return True
         except Exception as exc:
+            self.save_error = True
+            self.title()
             h.note(h.t("自动保存失败，请另存为。", "Auto-save failed. Use Save as. ") + str(exc))
             return False
 
@@ -111,7 +112,8 @@ class Project:
         if path is None:
             path = None if as_new else self.path
         if not path:
-            default = h.source.with_name(h.source.stem + ".liji")
+            default = (self.path.with_name(self.path.stem + "-copy.liji") if self.path
+                       else h.source.with_name(h.source.stem + ".liji"))
             name = QFileDialog.getSaveFileName(h, h.t("保存项目", "Save project"),
                                                str(default), "Liji (*.liji)")[0]
             if not name:
@@ -126,14 +128,11 @@ class Project:
             h.data.validate()
             same = path == self.path
             state = store.snapshot(h)
-            store.validate_scale(state)
-            doc = dict(self.doc) if same else store.document(h.source, h.data)
-            if same and doc["saved"] != state:
-                doc["previous"] = doc["saved"]
-            doc.pop("draft", None)
-            doc.update(saved=state, version=__version__)
+            base = self.doc if same else store.document(h.source, h.data)
+            doc = store.revision(base, state, draft=False)
             self.token = store.write(path, doc, self.token if same else None)
             self.path, self.doc = path, doc
+            self.save_error = False
             self.timer.stop()
             self.title()
             h.note(h.t("已保存，自动草稿已开启。", "Saved. Auto-save is on. ") + path.name)
@@ -162,9 +161,13 @@ class Project:
             key = "saved"
             if "draft" in doc:
                 answers = QMessageBox.StandardButton
-                if h.test or QMessageBox.question(h, "Liji", h.t(
+                choice = answers.Yes if h.test else QMessageBox.question(h, "Liji", h.t(
                         "发现自动草稿，继续编辑吗？选否将还原手动保存的内容。",
-                        "Resume the auto-saved draft? No restores the manual save.")) == answers.Yes:
+                        "Resume the auto-saved draft? No restores the manual save."),
+                        answers.Yes | answers.No | answers.Cancel, answers.Yes)
+                if choice == answers.Cancel:
+                    return
+                if choice == answers.Yes:
                     key = "draft"
 
             def load(jobs, report):
@@ -204,8 +207,8 @@ class Project:
         h.roi.buttons[state["roi_tool"]].click()
         h.editor.tools[state["particle_tool"]].click()
         getattr(h, state["mode"] + "_btn").click()
+        h.roi.other_level = state.get("other_level")
         if not h.roi.auto.isChecked():
-            h.roi.level.setMaximum(65535 if h.index in data.native_gray else 255)
             h.roi.level.setValue(state["level"])
         h.measure.records = records
         h.editor.history, h.editor.saved = history, history.copy()

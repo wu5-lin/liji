@@ -606,9 +606,18 @@ class MainWindow(QMainWindow):
                      or any(self.roi.history.values()) or self.project.calibration)
         if self.test or not dirty:
             return True
-        prompt = self.t("还有未保存的工作，确定放弃吗？", "Discard unsaved work?")
-        choices = QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
-        return QMessageBox.question(self, "Liji", prompt, choices, QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes
+        buttons = QMessageBox.StandardButton
+        choices = buttons.Discard | buttons.Cancel
+        if self.project.pending:
+            prompt = self.t("仍有未完成的取点。取消以返回绘制，或放弃未保存的工作。",
+                            "Drawing in progress. Cancel to finish drawing or discard unsaved work.")
+        else:
+            choices |= buttons.Save
+            prompt = self.t("是否将未保存的工作保存为项目？", "Save your work as a project?")
+        choice = QMessageBox.question(self, "Liji", prompt, choices, buttons.Cancel)
+        if choice == buttons.Save:
+            return self.project.save(as_new=self.project.save_error)
+        return choice == buttons.Discard
 
     def dragEnterEvent(self, event):
         urls = event.mimeData().urls()
@@ -679,6 +688,7 @@ class MainWindow(QMainWindow):
         for i, entry in enumerate(data.entries, 1):
             self.files.addItem(f"{i} / {len(data.entries)}    {entry[0]}")
         self.files.blockSignals(False)
+        self.roi.sync_depth(new_source=True)
         self.scale.clear()
         self.settings_area.verticalScrollBar().setValue(0)
         self.pages.setCurrentWidget(self.view)
