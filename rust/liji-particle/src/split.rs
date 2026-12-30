@@ -79,7 +79,7 @@ fn smooth(mut data: Vec<f32>, w: usize) -> Vec<f32> {
     data
 }
 
-fn seeds(mask: &[u8], w: usize, area: usize) -> Vec<usize> {
+pub(crate) fn seeds(mask: &[u8], w: usize, area: usize) -> Vec<usize> {
     if area == mask.len() {
         return vec![];
     }

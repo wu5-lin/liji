@@ -1,6 +1,6 @@
 mod figure;
 use ab_glyph::{point, Font, FontArc, ScaleFont};
-pub use figure::{figure, Series};
+pub use figure::{figure, profile, Series};
 use image::{Rgb, RgbImage};
 use liji_report::Summary;
 use std::{fmt::Write, io, path::Path};

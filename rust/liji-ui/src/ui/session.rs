@@ -226,6 +226,7 @@ impl Workspace {
             if v.settings != s {
                 v.settings = s;
                 v.grains = None;
+                v.clear_review();
                 v.material.grains = false;
             }
             v.texture = None;

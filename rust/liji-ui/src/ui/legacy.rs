@@ -284,6 +284,7 @@ pub(super) fn import(path: &Path) -> Result<Workspace, String> {
             v.included = !v.group.is_empty();
         }
         v.settings = Settings {
+            geodesic: false,
             min_um: s.min_d,
             max_um: s.max_d,
             offset: s.offset,

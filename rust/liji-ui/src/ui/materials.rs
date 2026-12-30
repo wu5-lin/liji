@@ -3,6 +3,12 @@ use charts::material::{intercepts, stats, Budget, Stats};
 use liji_export::{figure, Series};
 use serde_json::json;
 use std::{fmt::Write, fs, path::Path};
+fn scan_values(r: &Reading, s: f64) -> Vec<Option<f64>> {
+    r.sections
+        .iter()
+        .map(|p| p.map(|[a, b]| (a[0] - b[0]).hypot(a[1] - b[1]) * s))
+        .collect()
+}
 fn fmt(x: Option<f64>) -> String {
     x.map_or_else(|| "—".into(), |n| format!("{n:.5}"))
 }
@@ -82,7 +88,7 @@ impl Lab {
         }
         card(ui, "01    薄膜厚度", |ui| {
             ui.horizontal(|ui| {
-                for k in [7, 8] {
+                for k in [7, 8, 10] {
                     if ui.selectable_label(self.tool == k, TOOLS[k].0).clicked() {
                         self.tool = k;
                         self.pending.clear();
@@ -92,11 +98,80 @@ impl Lab {
                     self.undo()
                 }
             });
-            if self.tool == 7 {
+            if self.tool == 10 {
+                ui.horizontal(|ui| {
+                    ui.label("步距");
+                    ui.add(
+                        egui::DragValue::new(&mut self.spacing)
+                            .range(1..=999)
+                            .suffix(" px"),
+                    );
+                });
+                ui.small("前两点垂直跨过单层薄膜，第三点沿膜面指定扫描终点。");
+            } else if self.tool == 7 {
                 self.profile_controls(ui);
                 ui.small("垂直跨过单层亮带或暗带，起止点均留背景。");
             } else if self.tool == 8 {
                 ui.small("沿膜层法线依次点选上下界面。");
+            }
+            for (i, (q, r, _)) in self
+                .records
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.0.kind == "scan")
+            {
+                let xs = scan_values(r, self.calibration().ok().flatten().unwrap_or(1.));
+                let Some(s) = stats(&xs.iter().copied().flatten().collect::<Vec<_>>()) else {
+                    continue;
+                };
+                ui.label(format!(
+                    "#{}  均值 {:.5} {unit}  ·  {}/{} 有效",
+                    i + 1,
+                    s.mean,
+                    s.n,
+                    xs.len()
+                ));
+                ui.small(format!(
+                    "范围 {:.4} – {:.4} {unit}    ·   步距 {} px",
+                    s.min, s.max, q.spacing
+                ));
+                let (rect, resp) = ui.allocate_exact_size(
+                    Vec2::new(ui.available_width(), 74.),
+                    egui::Sense::hover(),
+                );
+                let p = ui.painter_at(rect);
+                p.rect_filled(rect, 4., Color32::WHITE);
+                let mut prev = None;
+                for (j, &t) in xs.iter().enumerate() {
+                    let x = rect.left() + rect.width() * j as f32 / (xs.len() - 1) as f32;
+                    if let Some(v) = t {
+                        let pt = Pos2::new(x, rect.bottom() - 5. - (v / s.max) as f32 * 64.);
+                        if let Some(a) = prev {
+                            p.line_segment([a, pt], Stroke::new(2_f32, TEAL));
+                        }
+                        p.circle_filled(pt, 1.5, TEAL);
+                        prev = Some(pt);
+                    } else {
+                        p.line_segment(
+                            [
+                                Pos2::new(x, rect.bottom()),
+                                Pos2::new(x, rect.bottom() - 6.),
+                            ],
+                            Stroke::new(2_f32, Color32::LIGHT_RED),
+                        );
+                        prev = None
+                    }
+                }
+                if let Some(pt) = resp.hover_pos() {
+                    let j = (((pt.x - rect.left()) / rect.width() * (xs.len() - 1) as f32).round()
+                        as usize)
+                        .min(xs.len() - 1);
+                    resp.on_hover_text(format!(
+                        "位置 {:.5} {unit}    厚度 {} {unit}",
+                        j as f64 * q.spacing * self.calibration().ok().flatten().unwrap_or(1.),
+                        fmt(xs[j])
+                    ));
+                }
             }
             for (kind, name) in [("film", "自动"), ("film_manual", "手动")] {
                 let xs: Vec<_> = self.lengths(kind).iter().map(|x| x.0).collect();
@@ -247,6 +322,7 @@ impl Lab {
         let f = self.frame.as_ref().ok_or("缺少图像")?;
         let unit = if scale.is_some() { "µm" } else { "px" };
         let mut data = vec![];
+        let mut profiles = vec![];
         let mut sections = String::from("record,section,valid,thickness,unit\n");
         let mut table = String::from("series,index,value,unit,crossings\n");
         let mut series = Vec::new();
@@ -255,10 +331,20 @@ impl Lab {
         );
         let mut figures = Vec::new();
         for (i, (q, _, _)) in self.records.iter().enumerate() {
-            if !matches!(q.kind.as_str(), "film" | "film_manual" | "intercept") {
+            if !matches!(
+                q.kind.as_str(),
+                "film" | "film_manual" | "intercept" | "scan"
+            ) {
                 continue;
             }
             let r = q.read(f, scale)?;
+            if q.kind == "scan" {
+                profiles.push((
+                    i + 1,
+                    q.spacing * scale.unwrap_or(1.),
+                    scan_values(&r, scale.unwrap_or(1.)),
+                ));
+            }
             for (j, pair) in r.sections.iter().enumerate() {
                 let t = pair
                     .map(|[a, b]| {
@@ -383,7 +469,7 @@ impl Lab {
                 Some(labels),
             ));
         }
-        if figures.is_empty() && lines.is_empty() {
+        if profiles.is_empty() && self.grains.is_none() && figures.is_empty() && lines.is_empty() {
             return Err("请先分析 ROI、识别颗粒或测量材料".into());
         }
         let doc = json!({"source":self.file.as_ref().and_then(|p|p.file_name()).map(|p|p.to_string_lossy()),"version":env!("CARGO_PKG_VERSION"),"unit":unit,"um_per_px":scale,"panel":self.index,"bounds":self.bounds,"bits":f.bits,"group":self.group,"material":self.material,"series":series,"intercepts":line_stats,"records":data,"roi":self.region,"roi_exclude_annotation":self.mask,"particle_exclude_annotation":self.grain_mask,"legacy":self.legacy,"area_percent_minus_current_plus":phase,"roi_stats":self.result.as_ref().map(|r|&r.stats),"particles":self.grains.as_ref().map(|a|&a.report),"edits":self.changes});
@@ -392,8 +478,40 @@ impl Lab {
             .find(|p| !p.exists())
             .ok_or("请选择其他目录")?;
         fs::create_dir(&dir).map_err(|e| e.to_string())?;
+        self.export_masks(&dir)?;
         let mut html=String::from("<!doctype html><meta charset=utf-8><title>Liji · Materials</title><style>body{max-width:940px;margin:3% auto;font:16px/1.6 system-ui;color:#193347}h1{border-top:6px solid teal}img{width:100%;break-inside:avoid}a{color:teal}</style><h1>材料显微分析</h1>");
         write!(html,"<p>P{} · {} bit · {}　<a href='summary.csv'>描述统计</a>　<a href='measurements.csv'>原始数值</a>　<a href='sections.csv'>截线</a>　<a href='materials.json'>复核参数</a></p>",self.index,f.bits,unit).unwrap();
+        if self.grains.is_some() {
+            html.push_str("<p><a href='foreground.png'>入选区域</a>　<a href='contours.png'>全部轮廓</a>　<a href='interfaces.png'>候选接触界</a>　候选边界需人工复核。</p>");
+        }
+        for (index, step, values) in &profiles {
+            liji_export::profile(&dir, *index, *step, unit, values).map_err(|e| e.to_string())?;
+            let valid = values.iter().flatten().count();
+            if let Some(st) = stats(&values.iter().copied().flatten().collect::<Vec<_>>()) {
+                let [a, b, c] = st.d10_d50_d90;
+                writeln!(
+                    summary,
+                    "profile-{index:03},{},{},{},{},{},{a},{b},{c},{unit},,,,,,",
+                    st.n,
+                    st.mean,
+                    st.sd.map(|v| v.to_string()).unwrap_or_default(),
+                    st.min,
+                    st.max
+                )
+                .unwrap();
+                write!(
+                    html,
+                    "<p>扫描均值 {:.6} {unit} · 最小 {:.6} · 最大 {:.6}</p>",
+                    st.mean, st.min, st.max
+                )
+                .unwrap();
+            }
+            write!(html,r#"<p>连续膜厚 #{index} · 有效 {valid}/{} · 步距 {step} {unit}　<a href="profile-{index:03}.csv">位置与厚度</a></p><img src="profile-{index:03}.svg" alt="Film profile">"#,values.len()).unwrap();
+        }
+        if let Some(r) = &self.review {
+            let s = &r.scores;
+            write!(html,r#"<p>标注对照 {:?} · Dice {} · IoU {} · P {} · R {} · F1 {}（容差 {} px）</p><img src="validation.png" alt="Pixel differences">"#,s.target,fmt(s.dice),fmt(s.iou),fmt(s.precision),fmt(s.recall),fmt(s.f1),s.tolerance_px).unwrap();
+        }
         if let Some(v) = phase {
             write!(
                 html,

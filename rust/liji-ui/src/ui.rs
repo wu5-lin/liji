@@ -11,7 +11,7 @@ use std::path::PathBuf;
 const TEAL: Color32 = Color32::from_rgb(0, 117, 107);
 const INK: Color32 = Color32::from_rgb(23, 48, 66);
 const GOLD: Color32 = Color32::from_rgb(255, 199, 73);
-const TOOLS: [(&str, &str, usize); 10] = [
+const TOOLS: [(&str, &str, usize); 11] = [
     ("矩形", "rect", 2),
     ("多边形", "polygon", 0),
     ("排除框", "exclude", 2),
@@ -22,9 +22,14 @@ const TOOLS: [(&str, &str, usize); 10] = [
     ("自动厚度", "film", 2),
     ("手动厚度", "film_manual", 2),
     ("晶界截线", "intercept", 2),
+    ("连续扫描", "scan", 3),
 ];
 #[derive(Default)]
 struct Lab {
+    review: Option<review::Review>,
+    review_kind: usize,
+    tolerance: usize,
+    show_errors: bool,
     material: liji_project::Material,
     materials_open: bool,
     expand_scale: bool,
@@ -139,6 +144,7 @@ impl Lab {
         {
             self.picks.clear();
             self.grains = None;
+            self.clear_review();
             self.material.grains = false;
         }
         self.result = None;
@@ -296,6 +302,9 @@ impl Lab {
             return Err("请先撤销手动修正，或直接使用修正结果");
         }
         self.picks.clear();
+        self.review = None;
+        self.show_errors = false;
+        self.texture = None;
         self.grains = Some(particles::analyze(
             f,
             blocked.as_deref(),
@@ -305,7 +314,12 @@ impl Lab {
         self.texture = None;
         self.original = false;
         self.material.grains = false;
-        self.note = "青色轮廓为入选颗粒，悬停查看粒径".into();
+        self.note = if self.settings.geodesic {
+            "候选晶界需复核 · 橙色接触界，青色外缘"
+        } else {
+            "青色轮廓为入选颗粒，悬停查看粒径"
+        }
+        .into();
         Ok(())
     }
     fn correct(&mut self) {
@@ -319,6 +333,8 @@ impl Lab {
             self.note = match revise::apply(f, a, self.mode, &self.picks, mask.as_deref()) {
                 Ok(c) => {
                     self.changes.push(c);
+                    self.review = None;
+                    self.show_errors = false;
                     self.material.grains = false;
                     self.texture = None;
                     self.original = false;
@@ -335,6 +351,8 @@ impl Lab {
         }
         if let (Some(f), Some(a), Some(c)) = (&self.frame, &mut self.grains, self.changes.pop()) {
             revise::undo(f, a, c);
+            self.review = None;
+            self.show_errors = false;
             self.material.grains = false;
             self.texture = None;
             self.note = "已撤销上一步修正".into();
@@ -388,7 +406,21 @@ impl Lab {
         }
     }
     fn grain_controls(&mut self, ui: &mut egui::Ui) {
-        ui.heading("颗粒分析");
+        if let Some(a) = &self.grains {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!("{} 个入选", a.report.particles.len()))
+                        .strong()
+                        .size(18.)
+                        .color(TEAL),
+                );
+                if let Some([_, m, _]) = a.report.d10_d50_d90_um {
+                    ui.label(format!("D50  {m:.4} µm"));
+                }
+            });
+        } else {
+            ui.heading(RichText::new("颗粒与晶界").color(TEAL));
+        }
         ui.small("按当前整张子图统计，不使用 ROI 选区");
         ui.add_enabled_ui(self.changes.is_empty(), |ui| {
             let before = (self.settings, self.grain_mask);
@@ -421,10 +453,22 @@ impl Lab {
                 ui.checkbox(&mut s.split, "拆分粘连");
                 ui.checkbox(&mut s.drop_border, "排除触边");
             });
+            if s.split {
+                ui.checkbox(&mut s.geodesic, "晶界增强 · 保留粘连区面积");
+            } else {
+                s.geodesic = false;
+            }
+            if s.geodesic {
+                ui.horizontal(|ui| {
+                    ui.colored_label(Color32::from_rgb(157, 74, 14), "橙色 · 候选接触界");
+                    ui.colored_label(TEAL, "青色 · 外缘");
+                });
+            }
             if before != (self.settings, self.grain_mask) {
                 self.changes.clear();
                 self.picks.clear();
                 self.grains = None;
+                self.clear_review();
                 self.material.grains = false;
                 self.texture = None;
                 self.note = "参数已更改，请重新识别".into();
@@ -442,6 +486,7 @@ impl Lab {
             }
         });
         if self.grains.is_some() {
+            self.review_controls(ui);
             self.edit_controls(ui);
         }
         let Some(a) = &self.grains else { return };
@@ -533,7 +578,9 @@ impl Lab {
     fn controls(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing = Vec2::new(7., 9.);
         ui.add_enabled_ui(self.changes.is_empty(), |ui| {
-            if self.materials_open && self.calibration().ok().flatten().is_some() {
+            if (self.materials_open || self.grain_view)
+                && self.calibration().ok().flatten().is_some()
+            {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("当前视野").color(TEAL).strong());
                     ui.label(format!("{:.8} µm/px", self.calibration().unwrap().unwrap()));
@@ -575,6 +622,7 @@ impl Lab {
                 {
                     self.clear_auto();
                     self.grains = None;
+                    self.clear_review();
                     self.material.grains = false;
                     self.picks.clear();
                 }
@@ -612,7 +660,8 @@ impl Lab {
         ui.separator();
         ui.horizontal(|ui| {
             let prev = (self.grain_view, self.materials_open);
-            for (i, label) in ["ROI 与几何", "颗粒", "材料分析"].iter().enumerate() {
+            for (i, label) in ["ROI 与几何", "颗粒与晶界", "材料分析"].iter().enumerate()
+            {
                 if ui
                     .selectable_label(
                         if i == 2 {
@@ -788,9 +837,10 @@ impl Lab {
     fn complete(&mut self) {
         if let Err(e) = self.finish() {
             self.note = match (self.tool, e) {
-                (7, "outside") => "截线超出图像，请调整起止点".into(),
-                (7, "short") => "请延长截线并在膜层两侧保留背景".into(),
-                (7, _) => "未找到清晰的单层边界，请重新取点或手动测厚".into(),
+                (7 | 10, "outside") => "截线超出图像，请调整起止点".into(),
+                (7 | 10, "short") => "请延长截线并在膜层两侧保留背景".into(),
+                (10, "scan range") => "沿膜层方向延长扫描或增加步距，最多 4096 条".into(),
+                (7 | 10, _) => "未找到清晰的单层边界，请重新取点或手动测厚".into(),
                 _ => format!("请检查取点  ·  {e}"),
             };
             self.pending.pop();
@@ -803,7 +853,10 @@ impl Lab {
         if self.tool >= 3 {
             if self.materials_open {
                 if let Some(i) = self.records.iter().rposition(|(q, _, _)| {
-                    matches!(q.kind.as_str(), "film_manual" | "film" | "intercept")
+                    matches!(
+                        q.kind.as_str(),
+                        "film_manual" | "film" | "intercept" | "scan"
+                    )
                 }) {
                     self.records.remove(i);
                     self.material.independent = false;
@@ -840,7 +893,8 @@ impl Lab {
             let rgb = if self.original {
                 &f.rgb
             } else if self.grain_view {
-                self.grains.as_ref().map_or(&f.rgb, |a| &a.overlay)
+                self.error_overlay()
+                    .unwrap_or_else(|| self.grains.as_ref().map_or(&f.rgb, |a| &a.overlay))
             } else {
                 self.result.as_ref().map_or(&f.rgb, |r| &r.overlay)
             };
@@ -902,10 +956,24 @@ impl Lab {
                     trace(p, true, Color32::LIGHT_RED)
                 }
                 for (q, r, _) in &self.records {
-                    for pair in r.sections.iter().flatten() {
-                        trace(pair, false, GOLD)
+                    if q.kind == "scan" {
+                        let mut prev: Option<[Point; 2]> = None;
+                        for pair in &r.sections {
+                            if let Some([a, b]) = *pair {
+                                if let Some([x, y]) = prev {
+                                    trace(&[x, a], false, GOLD);
+                                    trace(&[y, b], false, Color32::LIGHT_GREEN);
+                                }
+                            }
+                            prev = *pair;
+                        }
+                        trace(&q.points[..2], false, Color32::WHITE);
+                    } else {
+                        for pair in r.sections.iter().flatten() {
+                            trace(pair, false, GOLD)
+                        }
+                        trace(&q.points, q.kind == "area", Color32::LIGHT_GREEN)
                     }
-                    trace(&q.points, q.kind == "area", Color32::LIGHT_GREEN)
                 }
             }
             if let Some(b) = self.bar.filter(|_| self.show_bar) {
@@ -1477,7 +1545,11 @@ impl Lab {
             });
         });
         egui::SidePanel::right("measure")
-            .exact_width(if self.materials_open { 388. } else { 342. })
+            .exact_width(if self.materials_open || self.grain_view {
+                394.
+            } else {
+                342.
+            })
             .frame(egui::Frame::new().inner_margin(16).fill(Color32::WHITE))
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
@@ -1504,7 +1576,13 @@ impl Lab {
                     self.mask = true;
                     if dir.join("particles.flag").exists() {
                         self.grain_view = true;
+                        if dir.join("enhance.flag").exists() {
+                            self.settings.geodesic = true;
+                        }
                         self.measure_grains().unwrap();
+                        if dir.join("reference.png").exists() {
+                            self.validate_png(&dir.join("reference.png")).unwrap();
+                        }
                         let a = self.grains.as_ref().unwrap();
                         a.report
                             .csv(
@@ -1514,15 +1592,28 @@ impl Lab {
                             .unwrap();
                     }
                 }
+                if let Ok(raw) = std::fs::read(dir.join("scan.json")) {
+                    let q: Query = serde_json::from_slice(&raw).unwrap();
+                    let factor = self.calibration().unwrap();
+                    let r = q.read(self.frame.as_ref().unwrap(), factor).unwrap();
+                    self.records.push((q, r, factor));
+                }
                 if dir.join("dark.flag").exists() {
                     self.region.dark = true;
                 }
                 self.analyze().unwrap();
                 if dir.join("materials.flag").exists() {
-                    self.grain_view = false;
-                    self.materials_open = true;
+                    if dir.join("enhance.flag").exists() {
+                        self.note = "晶界增强 · 橙色为候选接触界，青色为外缘".into();
+                    }
+                    self.grain_view = dir.join("enhance.flag").exists();
+                    self.materials_open = !self.grain_view;
                     self.texture = None;
-                    self.tool = 7;
+                    self.tool = if dir.join("scan.json").exists() {
+                        10
+                    } else {
+                        7
+                    };
                     self.save_materials(&dir).unwrap();
                 }
             }
@@ -1725,5 +1816,6 @@ mod tests {
 mod batch;
 mod legacy;
 mod materials;
+mod review;
 mod session;
 mod worker;

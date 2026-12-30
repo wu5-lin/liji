@@ -1,4 +1,4 @@
-# Liji Next v0.7.0
+# Liji Next v0.8.0
 
 An offline Windows, macOS and Linux preview for calibrated microscopy, particle analysis, reversible edits and multi-field comparison. The new Cargo workspace is independent of the Python desktop app and the earlier Rust Lab experiments. The installer uses a separate application directory. Windows builds are unsigned. macOS bundles have a local ad hoc signature and are not notarized.
 
@@ -8,6 +8,20 @@ An offline Windows, macOS and Linux preview for calibrated microscopy, particle 
 2. 检查金色标尺端点，输入标尺的实际长度（µm），点击确认。也可直接填写 µm/px。复核旧测量时按需要启用旧版插值。人工取点、仪器标定和样品制备误差需另行验证。
 3. 在“图像测量”中切换 ROI 与几何或颗粒与粒径。颗粒模式分析当前整个视野。识别后可剔除、合并、切分、补画、重画。Ctrl+Z 撤销，Esc 取消取点。粒径为等效圆直径。
 4. “批量与对比”按组名汇总勾选视野。合并统计按颗粒数加权，D10、D50、D90 按数量分位数线性插值。多个视野不等价于独立样品重复。可导出 CSV、JSON、3600 像素宽 PNG 和 SVG。
+
+## v0.8.0 晶界、连续扫描与标注核验
+
+**颗粒与晶界**　先标定，核对亮暗、粒径范围、边缘过滤与标注屏蔽。默认沿用旧版分水岭。勾选“拆分粘连”和“晶界增强”后重新识别。新模式按原始灰度梯度和路径长度，从距离峰向外分配区域。启用标注屏蔽时，预处理后再次清除此区域。在尺寸筛选前保留有效二值前景。相邻入选标签的四邻接接触像素用橙色表示，外缘用青色表示。边界位于两侧标签上，并非零宽度的物理晶界。缺少显著内部峰的区域可能无法分离，纹理和噪声也可能增加分割数。小于 100 像素、加边框后包围框超过 1600 万像素、缺少多个种子或存在小于 8 像素子区的连通域保持整块。使用手动修正工具复核。增强选项会随 .lijn 和 .lijit 保存，增强模板仅供新版使用。
+
+**人工标注验证**　使用独立标注的当前面板图，保留方向与原始分辨率。导入单通道 8 位 PNG，白色 255 代表目标、黑色 0 代表背景。程序检查编码和尺寸，空间配准与参考质量需人工确认。判定范围为整幅当前视野，采用颗粒分析的标注屏蔽，不使用 ROI 选区。对照图中的绿、橙、蓝分别代表重合、多检、漏检。若只标注了部分视野，请先对图像和标注做相同裁切。
+
+- 前景对应所有入选对象，全轮廓包括外缘与接触界，接触界只包含相邻入选标签间的边界。三者请使用对应类型的标注。
+- TP、FP、FN、Dice、IoU 和差异图均逐像素精确计算。轮廓和接触界的精确率、召回率及 F1 支持 0–5 px 欧氏距离容差，双向计算最近邻命中，允许多对一。无定义的指标留空。它们不是逐晶粒配对准确率。
+- “论文图表”导出三个二值 PNG、validation.json 和 validation.png。验证记录仅保留在当前会话，修改分割、更换目标或容差后需重新导入。请勿把程序输出当作人工真值。
+
+**连续膜厚**　选“材料分析 → 连续扫描”。前两点垂直跨过单层膜，膜层位于线段中间，两端留背景。第三点沿膜面指定扫描方向与范围，使用其在垂直于首条截线方向的投影。步距按像素输入，包含起始位置，最多 4096 条截线。首条失败时重新取点，后续缺失不插值。平行剖面适用于近似平直的单层截面，弯曲、倾斜及多层结构应分段核对。位置从零起算。导出 profile-NNN.csv、SVG、PNG 及汇总统计。空间相邻测点不参与独立重复实验的不确定度计算。
+
+**English** — The optional enhanced mode grows distance markers using grayscale gradients and path length. Orange indicates candidate contacts, not confirmed crystallographic boundaries. Import a co-registered binary grayscale PNG for foreground, contour or contact validation. The three-click profile tool scans parallel normals and leaves unresolved samples blank. Save validation exports before leaving the session.
 
 ## 材料分析与论文图表
 
@@ -29,7 +43,7 @@ Use the Materials panel for number-weighted grain equivalent diameters after seg
 - 点击“保存项目”或按 Ctrl+S，首次指定新文件名。“另存为”适合保留多个实验阶段。退出时可选择保存。请先完成或取消当前取点及修正，并等待批处理结束。
 - 使用“打开项目”或拖入单个 .lijn 文件。切换工作区时请先保存需要的内容。恢复期间程序会重新计算，核对通过后才替换当前工作区。损坏、截断、未知格式或结果不一致时会拒绝恢复。大项目保存、打开和计算期间界面可能短暂等待。
 - 每个源图内嵌一份无损分析像素，包含 8 位 RGB 或 16 位灰度数据。项目同时保存原文件名、面板范围、标定模式、ROI、几何取点、颗粒参数、修正顺序、分组、选择状态和当前视野。重开后可继续撤销修正。不保留原始文件元数据、透明度和原文件二进制，请另存仪器原始文件。
-- 项目包含科研图像和数据，未加密。CRC32 只用于检查意外损坏。项目不依赖原始路径，原图移动后仍可打开。请仅打开可信文件。此版本支持 Liji Next 格式 1，可打开 v0.5.0 与 v0.6.0 的 .lijn。历史结果 JSON 不可直接作为项目打开。
+- 项目包含科研图像和数据，未加密。CRC32 只用于检查意外损坏。项目不依赖原始路径，原图移动后仍可打开。请仅打开可信文件。此版本支持 Liji Next 格式 1，可打开 v0.5.0 至 v0.7.0 的 .lijn。历史结果 JSON 不可直接作为项目打开。
 - 每张源图最多 6400 万像素，源图与裁切视野合计最多 2.56 亿像素，最多 4096 个视野。程序需保留内存中的图像和结果，建议按实验批次保存。
 
 ## 迁移 Python 项目
@@ -64,7 +78,7 @@ Use the Materials panel for number-weighted grain equivalent diameters after seg
 
 ## Build and verify
 
-Use a recent stable Rust toolchain and Python 3 on the target platform. Windows x64 packaging requires NSIS 3. On macOS (Apple Silicon or Intel) extract the ZIP and open Liji Next.app. On Linux (x64 or arm64) install Noto Sans CJK, a desktop portal and OpenGL, extract the tar.gz and launch Liji-Next/liji-next. The GitHub Actions workflow lists build dependencies. Each build creates an archive and SHA256SUMS.txt under dist/liji-next/v0.7.0. Test input and reports stay local. Do not commit projects or original images.
+Use a recent stable Rust toolchain and Python 3 on the target platform. Windows x64 packaging requires NSIS 3. On macOS (Apple Silicon or Intel) extract the ZIP and open Liji Next.app. On Linux (x64 or arm64) install Noto Sans CJK, a desktop portal and OpenGL, extract the tar.gz and launch Liji-Next/liji-next. The GitHub Actions workflow lists build dependencies. Each build creates an archive and SHA256SUMS.txt under dist/liji-next/v0.8.0. Test input and reports stay local. Do not commit projects or original images.
 
 ```powershell
 cargo test --manifest-path rust/Cargo.toml --workspace --release --locked

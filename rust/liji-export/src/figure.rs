@@ -17,10 +17,7 @@ pub fn figure(dir: &Path, s: Series<'_>) -> io::Result<()> {
     {
         return Err(io::Error::other("无效绘图数据"));
     }
-    let mut p=Plot{font:font_bytes().find_map(|v|FontArc::try_from_vec(v).ok()).ok_or_else(||io::Error::other("请安装绘图字体"))?,
- svg:r#"<svg xmlns="http://www.w3.org/2000/svg" width="180mm" height="110mm" viewBox="0 0 3600 2200" font-family="Arial, sans-serif">"#.into(),
- png:RgbImage::from_pixel(3600,2200,Rgb([255;3]))};
-    p.bar(0, 0, 3600, 2200, [255; 3]);
+    let mut p = page()?;
     p.text(190, 170, 116, INK, s.title);
     let max = s.values.iter().copied().fold(0_f64, f64::max);
     let mut csv = String::from("lower,upper,count,frequency_percent\n");
@@ -127,5 +124,96 @@ pub fn figure(dir: &Path, s: Series<'_>) -> io::Result<()> {
     std::fs::write(dir.join(format!("{}-plot.csv", s.name)), csv)?;
     p.png
         .save(dir.join(format!("{}.png", s.name)))
+        .map_err(io::Error::other)
+}
+
+fn page() -> io::Result<Plot> {
+    let mut p=Plot{font:font_bytes().find_map(|v|FontArc::try_from_vec(v).ok()).ok_or_else(||io::Error::other("请安装绘图字体"))?,
+ svg:r#"<svg xmlns="http://www.w3.org/2000/svg" width="180mm" height="110mm" viewBox="0 0 3600 2200" font-family="Arial, sans-serif">"#.into(),
+ png:RgbImage::from_pixel(3600,2200,Rgb([255;3]))};
+    p.bar(0, 0, 3600, 2200, [255; 3]);
+
+    Ok(p)
+}
+pub fn profile(
+    dir: &Path,
+    index: usize,
+    step: f64,
+    unit: &str,
+    values: &[Option<f64>],
+) -> io::Result<()> {
+    let mut p = page()?;
+    let top = values.iter().flatten().copied().fold(0_f64, f64::max) * 1.1;
+    let end = step * values.len().saturating_sub(1) as f64;
+    if !(top > 0. && top.is_finite() && end > 0. && end.is_finite()) {
+        return Err(io::Error::other("无效扫描范围"));
+    }
+    p.text(160, 155, 106, INK, "Film thickness profile");
+    p.text(
+        160,
+        290,
+        76,
+        GREY,
+        &format!(
+            "Thickness ({unit})   /   {} of {} valid   /   gaps = unresolved",
+            values.iter().flatten().count(),
+            values.len()
+        ),
+    );
+    for i in 0..=5 {
+        let y = 1810 - i * 280;
+        p.bar(480, y, 2840, 3, PALE);
+        let label = |v: f64| {
+            if v == 0. {
+                "0".to_string()
+            } else if (0.001..10000.).contains(&v) {
+                format!("{v:.4}")
+            } else {
+                format!("{v:.2e}")
+            }
+        };
+        p.text(54, y + 22, 68, INK, &label(top * (i as f64 / 5.)));
+        p.text(360 + i * 568, 1935, 68, INK, &label(end * (i as f64 / 5.)));
+    }
+    p.bar(480, 410, 6, 1406, INK);
+    p.bar(480, 1810, 2846, 6, INK);
+    p.text(1220, 2110, 86, INK, &format!("Scan position ({unit})"));
+    let mut prev: Option<(f64, f64)> = None;
+    let mut csv = format!("position_{unit},thickness_{unit},valid\n");
+    for (i, v) in values.iter().enumerate() {
+        let d = step * i as f64;
+        let Some(t) = v else {
+            writeln!(csv, "{d},,false").unwrap();
+            prev = None;
+            continue;
+        };
+        writeln!(csv, "{d},{t},true").unwrap();
+        let (x, y) = (480. + 2840. * (d / end), 1810. - 1400. * (t / top));
+        if let Some((a, b)) = prev {
+            writeln!(
+                p.svg,
+                r#"<line x1="{a}" y1="{b}" x2="{x}" y2="{y}" stroke="teal" stroke-width="7"/>"#
+            )
+            .unwrap();
+            let n = (x - a).abs().max((y - b).abs()).ceil() as usize;
+            for j in 0..=n {
+                let u = j as f64 / n as f64;
+                let (px, py) = ((a + (x - a) * u) as u32, (b + (y - b) * u) as u32);
+                for r in py - 3..=py + 3 {
+                    for c in px - 3..=px + 3 {
+                        p.png.put_pixel(c, r, Rgb(TEAL));
+                    }
+                }
+            }
+        }
+        p.bar(x as u32 - 6, y as u32 - 6, 12, 12, TEAL);
+        prev = Some((x, y));
+    }
+    p.svg.push_str("</svg>");
+    let stem = format!("profile-{index:03}");
+    std::fs::write(dir.join(format!("{stem}.csv")), csv)?;
+    std::fs::write(dir.join(format!("{stem}.svg")), p.svg)?;
+    p.png
+        .save(dir.join(format!("{stem}.png")))
         .map_err(io::Error::other)
 }

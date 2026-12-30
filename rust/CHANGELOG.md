@@ -1,5 +1,12 @@
 # Liji Next
 
+## 0.8.0
+
+- Add optional gradient-guided separation with foreground conservation, explicit annotation exclusion and candidate contact overlays. Keep the default segmentation path for reproduction.
+- Compare independent binary PNGs with the selected foreground, contours or contacts. Export exact overlap metrics, tolerance-based boundary scores and a difference image.
+- Scan parallel film profiles with a three-point tool. Plot resolved sections and gaps, export positions and thickness and replay scans in projects.
+- Keep Windows installation and shortcuts separate from earlier previews.
+
 ## 0.7.0
 
 - Add a materials panel with reviewed grain distributions, manual grain-boundary counts, area fraction threshold sensitivity and separate automatic and manual film thickness measurements.

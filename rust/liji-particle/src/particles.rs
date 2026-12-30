@@ -12,6 +12,8 @@ pub struct Settings {
     pub offset: i32,
     pub dark: bool,
     pub split: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub geodesic: bool,
     pub drop_border: bool,
 }
 impl Default for Settings {
@@ -22,6 +24,7 @@ impl Default for Settings {
             offset: 0,
             dark: false,
             split: true,
+            geodesic: false,
             drop_border: true,
         }
     }
@@ -47,6 +50,7 @@ pub struct Report {
     pub particles: Vec<Particle>,
 }
 pub struct Analysis {
+    pub edges: Vec<u8>,
     pub report: Report,
     pub gray: Vec<u16>,
     pub labels: Vec<u32>,
@@ -167,11 +171,45 @@ fn bounds(q: &[usize], w: usize) -> [usize; 4] {
     }
     b
 }
-fn segment(mut mask: Vec<u8>, w: usize, split: bool) -> (Vec<u32>, usize) {
+#[cfg(test)]
+fn segment(mask: Vec<u8>, w: usize, split: bool) -> (Vec<u32>, usize) {
+    segment_impl(mask, w, split, None)
+}
+fn segment_impl(
+    mut mask: Vec<u8>,
+    w: usize,
+    split: bool,
+    enhanced: Option<(&[u16], u8)>,
+) -> (Vec<u32>, usize) {
     let mut labels = vec![0u32; mask.len()];
     let mut count = 0;
     visit(&mut mask, w, 1, true, |q| {
-        if split && q.len() > 800 {
+        if let Some((gray, bits)) = enhanced {
+            if q.len() >= 100 {
+                let [x, y, r, b] = bounds(q, w);
+                let stride = r - x + 2;
+                let size = (b - y + 2) * stride;
+                if size <= 16_000_000 {
+                    let mut part = vec![0; size];
+                    let mut levels = vec![0; size];
+                    let local = |i: usize| (i / w - y + 1) * stride + (i % w - x + 1);
+                    for &i in q {
+                        part[local(i)] = 1;
+                        levels[local(i)] = gray[i];
+                    }
+                    if let Some(ids) =
+                        crate::boundary::partition(&part, &levels, stride, q.len(), bits)
+                    {
+                        let start = count;
+                        for &i in q {
+                            labels[i] = start + ids[local(i)];
+                            count = count.max(labels[i]);
+                        }
+                        return;
+                    }
+                }
+            }
+        } else if split && q.len() > 800 {
             let [x, y, r, b] = bounds(q, w);
             let stride = r - x;
             let mut part = vec![0; (b - y) * stride];
@@ -267,8 +305,26 @@ pub fn analyze(
             }
         }
     }
-    let (binary, threshold) = binary(&gray, f.w, s, f.bits)?;
-    let (labels, total) = segment(binary, f.w, s.split);
+    let (mut binary, threshold) = binary(&gray, f.w, s, f.bits)?;
+    // Keep the mean fill for preprocessing parity, but never seed or grow through annotations.
+    if s.geodesic {
+        if !s.split {
+            return Err("晶界增强需要启用拆分");
+        }
+        if let Some(blocked) = mask {
+            for (v, &m) in binary.iter_mut().zip(blocked) {
+                if m != 0 {
+                    *v = 0;
+                }
+            }
+        }
+    }
+    let (labels, total) = segment_impl(
+        binary,
+        f.w,
+        s.split,
+        (s.split && s.geodesic).then_some((&gray, f.bits)),
+    );
     Ok(measure(f, gray, labels, scale, s, threshold, total))
 }
 pub fn measure(
@@ -351,21 +407,17 @@ pub fn measure(
         d10_d50_d90_um,
         histogram,
     };
+    let edges = crate::boundary::edges(&labels, f.w, &keep);
     let mut overlay = f.rgb.clone();
-    for (i, pixel) in overlay.as_chunks_mut::<3>().0.iter_mut().enumerate() {
-        let id = labels[i];
-        if !keep[id as usize] {
-            continue;
-        }
-        if edge(i, f.w, labels.len())
-            || [i - 1, i + 1, i - f.w, i + f.w]
-                .iter()
-                .any(|&j| labels[j] != id)
-        {
-            *pixel = [28, 238, 177];
+    for (pixel, &e) in overlay.as_chunks_mut::<3>().0.iter_mut().zip(&edges) {
+        if e == 1 {
+            *pixel = [28, 238, 177]
+        } else if e == 2 {
+            *pixel = [255, 175, 45]
         }
     }
     Analysis {
+        edges,
         report,
         labels,
         overlay,
@@ -456,6 +508,33 @@ mod tests {
         let native = analyze(&f, None, 0.1, s).unwrap();
         assert!(native.report.threshold > 32768);
         assert_eq!(native.report.particles.len(), 1);
+    }
+    #[test]
+    fn enhanced_removes_mask_after_thresholding() {
+        let mut f = Frame {
+            w: 100,
+            h: 100,
+            gray: vec![210; 10000],
+            rgb: vec![210; 30000],
+            bits: 8,
+        };
+        for y in 0..100 {
+            f.gray[y * 100..y * 100 + 20].fill(10);
+        }
+        let mut mask = vec![0; 10000];
+        mask[4000..6000].fill(1);
+        let a = analyze(
+            &f,
+            Some(&mask),
+            0.1,
+            Settings {
+                geodesic: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(a.labels[4000..6000].iter().all(|&id| id == 0));
+        assert!(a.labels.iter().any(|&id| id > 0));
     }
     #[test]
     fn holes_and_image_edges() {

@@ -7,6 +7,8 @@ struct Plan {
     max_d: f64,
     offset: i32,
     ws: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    geodesic: bool,
     border: bool,
     invert: bool,
     adaptive: bool,
@@ -22,6 +24,9 @@ struct Template {
 
 impl Plan {
     fn settings(&self) -> Result<Settings, String> {
+        if self.geodesic && !self.ws {
+            return Err("晶界增强需要拆分".into());
+        }
         if self.adaptive || self.sensitivity {
             return Err("模板需要自适应阈值或敏感性分析，当前版本暂不支持，未应用".into());
         }
@@ -36,6 +41,7 @@ impl Plan {
             return Err("模板要求 0 ≤ 最小粒径 < 最大粒径 ≤ 1000000 µm，最多三位小数".into());
         }
         Ok(Settings {
+            geodesic: self.geodesic,
             min_um: self.min_d,
             max_um: self.max_d,
             offset: self.offset,
@@ -67,6 +73,7 @@ pub fn write_template(path: &Path, s: Settings) -> Result<(), String> {
         max_d: s.max_um,
         offset: s.offset,
         ws: s.split,
+        geodesic: s.geodesic,
         border: s.drop_border,
         invert: s.dark,
         adaptive: false,

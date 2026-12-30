@@ -382,3 +382,78 @@ fn material_project_and_export() {
     v.invalidate();
     assert!(!v.material.pores);
 }
+
+#[test]
+fn scan_profiles_and_validation_roundtrip() {
+    let temp = Scratch::new();
+    let mut w = basic(16);
+    let v = &mut w.views[0];
+    v.scale = "0.25".into();
+    v.result = None;
+    v.tool = 10;
+    v.spacing = 2;
+    v.pending = vec![[10., 30.], [110., 30.], [110., 70.]];
+    v.finish().unwrap();
+    let r = &v.records.last().unwrap().1;
+    assert_eq!(r.sections.len(), 21);
+    assert!((r.value - 10.).abs() < 1e-10);
+    assert!(r.sections.last().unwrap().is_none());
+    v.settings.geodesic = true;
+    v.measure_grains().unwrap();
+    let mut mask = vec![0u8; 120 * 80];
+    for y in 20..60 {
+        mask[y * 120 + 40..y * 120 + 80].fill(255)
+    }
+    let path = temp.0.join("ref.png");
+    image::save_buffer(&path, &mask, 120, 80, image::ColorType::L8).unwrap();
+    v.validate_png(&path).unwrap();
+    assert!(v.review.as_ref().unwrap().scores.dice.unwrap() > 0.98);
+    let d = v.save_materials(&temp.0).unwrap();
+    assert!(d.join("validation.json").exists());
+    let csv = fs::read_to_string(d.join("profile-002.csv")).unwrap();
+    assert_eq!(csv.lines().count(), 22);
+    assert!(csv.ends_with(",,false\n"));
+    for f in fs::read_dir(&d).unwrap() {
+        fs::remove_file(f.unwrap().path()).unwrap();
+    }
+    fs::remove_dir(d).unwrap();
+    let file = temp.0.join("scan.lijn");
+    w.save_project(&file).unwrap();
+    w.recover(&file).unwrap();
+    let v = &w.views[0];
+    assert!(v.review.is_none() && v.settings.geodesic);
+    assert_eq!(v.records.last().unwrap().1.sections.len(), 21);
+    let path = temp.0.join("mode.lijit");
+    store::write_template(&path, v.settings).unwrap();
+    assert!(store::read_template(&path).unwrap().geodesic);
+}
+
+#[test]
+#[ignore = "requires a local SEM composite"]
+fn enhanced_replay_and_mask_exclusion() {
+    let dir = Scratch::new();
+    let file = dir.0.join("private.lijn");
+    let mut w = Workspace {
+        views: vec![Lab::empty()],
+        common: std::env::var("LAB_TEST_UM").unwrap(),
+        ..Default::default()
+    };
+    w.open(std::env::var_os("LAB_TEST_IMAGE").unwrap().into());
+    w.assign_length().unwrap();
+    for v in w.views.iter_mut().filter(|v| v.included) {
+        v.settings.geodesic = true;
+        v.measure_grains().unwrap();
+        let f = v.frame.as_ref().unwrap();
+        let a = v.grains.as_ref().unwrap();
+        let m = v.bar.unwrap().mask(f, v.legacy);
+        assert!(a.labels.iter().zip(&m).all(|(&id, &m)| m == 0 || id == 0));
+        assert!(a.edges.contains(&2));
+    }
+    w.save_project(&file).unwrap();
+    w.recover(&file).unwrap();
+    assert!(w
+        .views
+        .iter()
+        .filter(|v| v.included)
+        .all(|v| v.settings.geodesic && v.grains.is_some()));
+}

@@ -18,6 +18,7 @@ impl Workspace {
                 Ok(a) => {
                     let v = &mut self.views[i];
                     v.grains = Some(a);
+                    v.clear_review();
                     v.material.grains = false;
                     v.grain_view = true;
                     v.materials_open = false;

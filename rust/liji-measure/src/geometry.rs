@@ -174,7 +174,56 @@ fn section(f: &Frame, a: Point, b: Point, polarity: f64) -> Result<([Point; 2], 
     Ok(([at(start), at(nf - end)], c - l))
 }
 impl Query {
+    /// First two points define the normal. The third sets signed travel along the tangent.
+    pub fn scan(&self, f: &Frame, scale: Option<f64>) -> Result<Reading> {
+        let &[a, b, c] = self.points.as_slice() else {
+            return Err("point count");
+        };
+        let len = distance(a, b);
+        if !len.is_finite()
+            || len < 8.
+            || !(1. ..=999.).contains(&self.spacing)
+            || self
+                .points
+                .iter()
+                .any(|&[x, y]| !(x >= 0. && x <= f.w as f64 && y >= 0. && y <= f.h as f64))
+        {
+            return Err("invalid scan");
+        }
+        let tangent = [(a[1] - b[1]) / len, (b[0] - a[0]) / len];
+        let travel = dot(sub(c, a), tangent);
+        let steps = (travel.abs() / self.spacing).floor() as usize;
+        if !(1..=4095).contains(&steps) || len * (steps + 1) as f64 > 8_000_000. {
+            return Err("scan range");
+        }
+        let (first, polarity) = section(f, a, b, 0.)?;
+        let mut sections = vec![Some(first)];
+        let mut widths = vec![distance(first[0], first[1])];
+        for i in 1..=steps {
+            let d = i as f64 * self.spacing * travel.signum();
+            let shift = |[x, y]: Point| [x + d * tangent[0], y + d * tangent[1]];
+            let pair = section(f, shift(a), shift(b), polarity).ok().map(|t| t.0);
+            if let Some([l, r]) = pair {
+                widths.push(distance(l, r));
+            }
+            sections.push(pair);
+        }
+        let s = scale.unwrap_or(1.);
+        let value = widths.iter().sum::<f64>() / widths.len() as f64 * s;
+        if !(value > 0. && value.is_finite()) {
+            return Err("scale");
+        }
+        Ok(Reading {
+            value,
+            sections,
+            sd: (widths.len() > 1).then(|| deviation(&widths, 1) * s),
+        })
+    }
+
     pub fn read(&self, f: &Frame, scale: Option<f64>) -> Result<Reading> {
+        if self.kind == "scan" {
+            return self.scan(f, scale);
+        }
         if !matches!(self.kind.as_str(), "width" | "film") {
             let kind = match self.kind.as_str() {
                 "film_manual" => "length",
