@@ -28,6 +28,7 @@ impl Lab {
             return Err(format!("{} 尚未完成取点，请先完成或取消", self.title()));
         }
         Ok(Field {
+            material: self.material.clone(),
             bounds: self.bounds,
             index: self.index,
             group: self.group.clone(),
@@ -69,6 +70,7 @@ impl Lab {
         {
             return Err("标尺未能复现".into());
         }
+
         v.legacy = state.legacy;
         if let Some(um) = state.bar_um {
             v.apply_bar(um)?;
@@ -118,6 +120,7 @@ impl Lab {
         }
         v.original = state.original;
         v.note = "项目已恢复 · 结果校验通过".into();
+        v.material = state.material;
         Ok(v)
     }
 }
@@ -223,9 +226,12 @@ impl Workspace {
             if v.settings != s {
                 v.settings = s;
                 v.grains = None;
+                v.material.grains = false;
             }
             v.texture = None;
             v.grain_view = true;
+            v.materials_open = false;
+            v.tool = 0;
             v.original = false;
         }
         Ok(n)

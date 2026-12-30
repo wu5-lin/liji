@@ -22,8 +22,20 @@ pub struct Edit {
     pub tool: Tool,
     pub points: Vec<Point>,
 }
+#[derive(Default, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Material {
+    pub pores: bool,
+    pub grains: bool,
+    pub independent: bool,
+    pub relative: String,
+    pub other: String,
+    pub coverage: String,
+}
 #[derive(Serialize, Deserialize)]
 pub struct Field {
+    #[serde(default)]
+    pub material: Material,
     pub bounds: Bounds,
     pub index: usize,
     pub group: String,
@@ -122,7 +134,14 @@ impl Document {
                 {
                     return Err("子图重叠".into());
                 }
-                if v.scale.is_some_and(|s| s <= 0.)
+                if [
+                    &v.material.relative,
+                    &v.material.other,
+                    &v.material.coverage,
+                ]
+                .iter()
+                .any(|s| s.len() > 64)
+                    || v.scale.is_some_and(|s| s <= 0.)
                     || v.bar_um.is_some_and(|u| u <= 0.)
                     || v.settings.min_um < 0.
                     || v.settings.max_um <= v.settings.min_um

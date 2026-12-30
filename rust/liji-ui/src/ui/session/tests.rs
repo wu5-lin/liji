@@ -318,3 +318,67 @@ fn mismatched_python_image_does_not_replace_workspace() {
     fs::write(&path, doc.to_string()).unwrap();
     assert!(w.recover(&path).is_err());
 }
+
+#[test]
+fn material_project_and_export() {
+    let dir = Scratch::new();
+    let mut w = basic(16);
+    let v = &mut w.views[0];
+    v.scale = "0.25".into();
+    v.region.dark = true;
+    v.analyze().unwrap();
+    let map = v.result.as_ref().unwrap();
+    assert_eq!(map.stats.valid, 6000 - 49);
+    assert_eq!(map.stats.target, 6000 - 49 - 1600);
+    v.material.pores = true;
+    v.measure_grains().unwrap();
+    v.material.grains = true;
+    v.tool = 7;
+    for y in [35., 45.] {
+        v.pending = vec![[10., y], [110., y]];
+        v.finish().unwrap();
+        let r = &v.records.last().unwrap().1;
+        assert_eq!(r.sections.iter().flatten().count(), 5);
+        assert!((r.value - 10.).abs() < 1e-10);
+    }
+    v.tool = 8;
+    v.pending = vec![[40., 34.], [80., 34.]];
+    v.finish().unwrap();
+    v.tool = 9;
+    v.pending = vec![[10., 17.], [110., 17.]];
+    assert!(v.finish().is_err());
+    v.crossings = "5".into();
+    v.finish().unwrap();
+    v.material.relative = "1".into();
+    v.material.other = "0".into();
+    v.material.coverage = "2".into();
+    v.material.independent = true;
+    let path = dir.0.join("materials.lijn");
+    w.save_project(&path).unwrap();
+    w.recover(&path).unwrap();
+    let v = &mut w.views[0];
+    assert!(v.material.pores && v.material.grains && v.material.independent);
+    let out = v.save_materials(&dir.0).unwrap();
+    let doc: serde_json::Value =
+        serde_json::from_slice(&fs::read(out.join("materials.json")).unwrap()).unwrap();
+    assert_eq!(doc["intercepts"]["mean"], 5.);
+    let rows = doc["series"].as_array().unwrap();
+    let film = rows.iter().find(|v| v["series"] == "film").unwrap();
+    assert!((film["uncertainty"]["expanded"].as_f64().unwrap() - 0.2).abs() < 1e-10);
+    assert!(rows.iter().find(|v| v["series"] == "film-manual").unwrap()["uncertainty"].is_null());
+    for name in ["film", "film-manual", "area", "grains"] {
+        assert_eq!(
+            image::image_dimensions(out.join(format!("{name}.png"))).unwrap(),
+            (3600, 2200)
+        );
+        assert!(fs::read_to_string(out.join(format!("{name}.svg")))
+            .unwrap()
+            .ends_with("</svg>"));
+    }
+    for item in fs::read_dir(&out).unwrap() {
+        fs::remove_file(item.unwrap().path()).unwrap();
+    }
+    fs::remove_dir(out).unwrap();
+    v.invalidate();
+    assert!(!v.material.pores);
+}

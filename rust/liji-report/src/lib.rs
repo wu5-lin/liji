@@ -1,3 +1,4 @@
+pub mod material;
 use serde::Serialize;
 use std::collections::BTreeMap;
 #[derive(Serialize)]

@@ -1,0 +1,479 @@
+use super::*;
+use charts::material::{intercepts, stats, Budget, Stats};
+use liji_export::{figure, Series};
+use serde_json::json;
+use std::{fmt::Write, fs, path::Path};
+fn fmt(x: Option<f64>) -> String {
+    x.map_or_else(|| "—".into(), |n| format!("{n:.5}"))
+}
+fn card(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new()
+        .inner_margin(11)
+        .corner_radius(8)
+        .fill(Color32::from_rgb(238, 245, 248))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(title).strong().color(TEAL).size(17.));
+            body(ui);
+        });
+}
+fn describe(ui: &mut egui::Ui, s: &Stats, unit: &str) {
+    let [a, b, c] = s.d10_d50_d90;
+    ui.label(
+        RichText::new(format!("{:.5} {unit}", s.mean))
+            .color(INK)
+            .size(22.)
+            .strong(),
+    );
+    ui.small(format!("n = {}    ·    样本 SD {} {unit}", s.n, fmt(s.sd)));
+    ui.small(format!("D10 / 50 / 90   {a:.4}   {b:.4}   {c:.4}"));
+}
+fn uncertainty(m: &liji_project::Material, s: &Stats) -> Option<Budget> {
+    if !m.independent {
+        return None;
+    }
+    s.uncertainty(
+        m.relative.trim().parse().ok()?,
+        m.other.trim().parse().ok()?,
+        m.coverage.trim().parse().ok()?,
+    )
+}
+impl Lab {
+    fn lengths(&self, kind: &str) -> Vec<(f64, usize)> {
+        let Ok(scale) = self.calibration() else {
+            return vec![];
+        };
+        self.records
+            .iter()
+            .filter(|(q, _, _)| q.kind == kind)
+            .filter_map(|(q, r, prev)| {
+                let value = if *prev == scale {
+                    r.value
+                } else {
+                    q.read(self.frame.as_ref()?, scale).ok()?.value
+                };
+                Some((value, q.count))
+            })
+            .collect()
+    }
+    fn diameters(&self) -> Vec<f64> {
+        self.grains
+            .as_ref()
+            .map(|a| a.report.particles.iter().map(|p| p.diameter_um).collect())
+            .unwrap_or_default()
+    }
+    fn phase_percent(&self) -> Option<[f64; 3]> {
+        let s = &self.result.as_ref()?.stats;
+        Some([s.adjacent[0], s.target, s.adjacent[1]].map(|n| 100. * n as f64 / s.valid as f64))
+    }
+    pub(super) fn material_controls(&mut self, ui: &mut egui::Ui) {
+        let calibrated = matches!(self.calibration(), Ok(Some(_)));
+        let unit = if calibrated { "µm" } else { "px" };
+        if self.calibration().is_err() {
+            ui.label("请先修正比例尺");
+            return;
+        }
+        if self.result.is_some()
+            && ui
+                .checkbox(&mut self.original, "对照原图 · 隐藏选区填色")
+                .changed()
+        {
+            self.texture = None;
+        }
+        card(ui, "01    薄膜厚度", |ui| {
+            ui.horizontal(|ui| {
+                for k in [7, 8] {
+                    if ui.selectable_label(self.tool == k, TOOLS[k].0).clicked() {
+                        self.tool = k;
+                        self.pending.clear();
+                    }
+                }
+                if ui.button("撤销").clicked() {
+                    self.undo()
+                }
+            });
+            if self.tool == 7 {
+                self.profile_controls(ui);
+                ui.small("垂直跨过单层亮带或暗带，起止点均留背景。");
+            } else if self.tool == 8 {
+                ui.small("沿膜层法线依次点选上下界面。");
+            }
+            for (kind, name) in [("film", "自动"), ("film_manual", "手动")] {
+                let xs: Vec<_> = self.lengths(kind).iter().map(|x| x.0).collect();
+                if let Some(s) = stats(&xs) {
+                    ui.label(format!("{name}  ·  {} 次测量", s.n));
+                    describe(ui, &s, unit);
+                    if kind == "film" {
+                        let mut valid = 0;
+                        let mut all = 0;
+                        for (_, r, _) in self.records.iter().filter(|r| r.0.kind == "film") {
+                            valid += r.sections.iter().flatten().count();
+                            all += r.sections.len();
+                        }
+                        ui.small(format!("有效截线 {valid}/{all}    ·    每次取有效截线均值"));
+                    }
+                }
+            }
+        });
+        card(ui, "02    晶粒尺寸", |ui| {
+            ui.horizontal(|ui| {
+                if ui.selectable_label(self.tool == 9, "晶界截线").clicked() {
+                    self.tool = 9;
+                    self.pending.clear();
+                }
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.crossings)
+                        .desired_width(112.)
+                        .hint_text("晶界交点数"),
+                );
+            });
+            if self.tool == 9 {
+                ui.small("先填交点数，再点选两端。仅计内部穿越，不计相切。");
+            }
+            if let Some(t) = intercepts(&self.lengths("intercept")) {
+                ui.label(format!(
+                    "{} 条线  ·  {} 次穿越  ·  平均截距 {} {unit}",
+                    t.lines,
+                    t.crossings,
+                    fmt(t.mean)
+                ));
+            }
+            if self.grains.is_some() {
+                ui.checkbox(&mut self.material.grains, "已核实分割对应晶粒");
+                ui.small(if self.material.grains {
+                    "晶粒等效圆直径 · 当前面板"
+                } else {
+                    "颗粒等效圆直径 · 当前面板"
+                });
+                if let Some(s) = stats(&self.diameters()) {
+                    describe(ui, &s, "µm");
+                } else {
+                    ui.small("没有入选对象");
+                }
+            } else {
+                ui.small("在“颗粒”中识别并核对轮廓，可统计等效圆直径。");
+            }
+        });
+        card(ui, "03    二维孔隙率", |ui| {
+            ui.horizontal(|ui| {
+                if ui.checkbox(&mut self.region.dark, "暗孔").changed() {
+                    self.invalidate()
+                }
+                if ui.button("计算当前 ROI").clicked() {
+                    if let Err(e) = self.analyze() {
+                        self.note = e.into()
+                    }
+                }
+            });
+            if let Some([lo, p, hi]) = self.phase_percent() {
+                ui.checkbox(&mut self.material.pores, "已核实目标区域为孔隙");
+
+                ui.label(
+                    RichText::new(format!(
+                        "{}  {p:.5} %",
+                        if self.material.pores {
+                            "孔隙面积率"
+                        } else {
+                            "目标面积率"
+                        }
+                    ))
+                    .size(20.)
+                    .strong(),
+                );
+                ui.small(format!("阈值 −1 / +1 灰度级    {lo:.4} / {hi:.4} %"));
+                ui.small("面积含边界目标，阈值敏感性不等于不确定度。");
+            } else {
+                ui.small("在 ROI 与几何中设置选区、排除区域和阈值。");
+            }
+        });
+        card(ui, "04    膜厚均值不确定度", |ui| {
+            ui.small("按同一方法的独立重复测量计算。相邻截线不计为重复。");
+            ui.checkbox(
+                &mut self.material.independent,
+                "确认各次测量独立且各分量不相关",
+            );
+            let m = &mut self.material;
+            for (title, x) in [
+                ("标定相对标准 u (%)", &mut m.relative),
+                ("其他标准 u (µm)", &mut m.other),
+                ("包含因子 k", &mut m.coverage),
+            ] {
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(x)
+                            .char_limit(32)
+                            .desired_width(80.)
+                            .hint_text("实测"),
+                    );
+                    ui.label(title);
+                });
+            }
+            let mut shown = false;
+            for (kind, title) in [("film", "自动"), ("film_manual", "手动")] {
+                let xs: Vec<_> = self.lengths(kind).iter().map(|p| p.0).collect();
+                if let Some(b) = stats(&xs)
+                    .and_then(|s| uncertainty(&self.material, &s))
+                    .filter(|_| calibrated)
+                {
+                    shown = true;
+                    ui.label(format!(
+                        "{title}  uA {:.6}   uc {:.6} µm",
+                        b.u_repeat, b.combined
+                    ));
+                    ui.colored_label(TEAL, format!("扩展 U {:.6} µm   k = {}", b.expanded, b.k));
+                }
+            }
+            if !shown {
+                ui.small("需要标定、至少两次独立测量及完整输入，k 须大于零。");
+            }
+        });
+        if ui.button("导出当前视野论文图表").clicked() {
+            self.export_material_dialog()
+        }
+    }
+    pub(super) fn export_material_dialog(&mut self) {
+        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+            self.note = match self.save_materials(&dir) {
+                Ok(p) => format!("已导出 · {}", p.display()),
+                Err(e) => format!("导出未完成 · {e}"),
+            };
+        }
+    }
+    pub(super) fn save_materials(&self, parent: &Path) -> Result<PathBuf, String> {
+        if !self.pending.is_empty() || !self.picks.is_empty() {
+            return Err("请完成当前取点".into());
+        }
+        let scale = self.calibration()?;
+        let f = self.frame.as_ref().ok_or("缺少图像")?;
+        let unit = if scale.is_some() { "µm" } else { "px" };
+        let mut data = vec![];
+        let mut sections = String::from("record,section,valid,thickness,unit\n");
+        let mut table = String::from("series,index,value,unit,crossings\n");
+        let mut series = Vec::new();
+        let mut summary = String::from(
+            "series,n,mean,sd,min,max,D10,D50,D90,unit,u_repeat,u_scale,u_other,uc,k,U\n",
+        );
+        let mut figures = Vec::new();
+        for (i, (q, _, _)) in self.records.iter().enumerate() {
+            if !matches!(q.kind.as_str(), "film" | "film_manual" | "intercept") {
+                continue;
+            }
+            let r = q.read(f, scale)?;
+            for (j, pair) in r.sections.iter().enumerate() {
+                let t = pair
+                    .map(|[a, b]| {
+                        ((a[0] - b[0]).hypot(a[1] - b[1]) * scale.unwrap_or(1.)).to_string()
+                    })
+                    .unwrap_or_default();
+                writeln!(
+                    sections,
+                    "{},{},{},{t},{unit}",
+                    i + 1,
+                    j + 1,
+                    pair.is_some()
+                )
+                .unwrap();
+            }
+            data.push(json!({"record":i+1,"query":q,"reading":r}));
+        }
+        let lines = self.lengths("intercept");
+        let line_stats = intercepts(&lines);
+        let per_line: Vec<f64> = lines
+            .iter()
+            .filter(|p| p.1 > 0)
+            .map(|(x, n)| *x / *n as f64)
+            .collect();
+        if !per_line.is_empty() {
+            figures.push((
+                "intercepts",
+                "Grain intercept / nonzero lines",
+                format!("Line length per crossing ({unit})"),
+                per_line,
+                None,
+            ));
+        }
+        for (i, (length, n)) in lines.iter().enumerate() {
+            writeln!(table, "intercept,{},{length},{unit},{n}", i + 1).unwrap();
+        }
+        let grains = if self.material.grains {
+            "grains"
+        } else {
+            "particles"
+        };
+        for (name, title, xs) in [
+            (
+                grains,
+                if self.material.grains {
+                    "Grain size"
+                } else {
+                    "Particle size"
+                },
+                self.diameters(),
+            ),
+            (
+                "film",
+                "Film thickness / profile means",
+                self.lengths("film").iter().map(|p| p.0).collect(),
+            ),
+            (
+                "film-manual",
+                "Film thickness / manual",
+                self.lengths("film_manual").iter().map(|p| p.0).collect(),
+            ),
+        ] {
+            if xs.is_empty() {
+                continue;
+            }
+            let s = stats(&xs).ok_or("测量数值超出范围")?;
+            let budget = if name == grains || scale.is_none() {
+                None
+            } else {
+                uncertainty(&self.material, &s)
+            };
+            let [a, b, c] = s.d10_d50_d90;
+            let u = budget
+                .as_ref()
+                .map(|v| {
+                    format!(
+                        "{},{},{},{},{},{}",
+                        v.u_repeat, v.u_calibration, v.u_other, v.combined, v.k, v.expanded
+                    )
+                })
+                .unwrap_or_else(|| ",,,,,".into());
+            writeln!(
+                summary,
+                "{name},{},{},{},{},{},{a},{b},{c},{unit},{u}",
+                s.n,
+                s.mean,
+                s.sd.map(|x| x.to_string()).unwrap_or_default(),
+                s.min,
+                s.max
+            )
+            .unwrap();
+            series.push(json!({"series":name,"stats":s,"uncertainty":budget}));
+            for (i, x) in xs.iter().enumerate() {
+                writeln!(table, "{name},{},{x},{unit},", i + 1).unwrap();
+            }
+            let axis = if name == grains {
+                "Equivalent diameter (µm)".into()
+            } else {
+                format!("Thickness ({unit})")
+            };
+            figures.push((name, title, axis, xs, None));
+        }
+        let phase = self.phase_percent();
+        if let (Some(v), Some(res)) = (phase, &self.result) {
+            let t = res.stats.threshold;
+            let levels = [
+                t.saturating_sub(1),
+                t,
+                t.saturating_add(1)
+                    .min(if f.bits == 8 { 255 } else { 65535 }),
+            ];
+            let labels = levels.map(|t| format!("T={t}")).to_vec();
+            figures.push((
+                "area",
+                if self.material.pores {
+                    "Pore area fraction"
+                } else {
+                    "Target area fraction"
+                },
+                "Area (%)".into(),
+                v.to_vec(),
+                Some(labels),
+            ));
+        }
+        if figures.is_empty() && lines.is_empty() {
+            return Err("请先分析 ROI、识别颗粒或测量材料".into());
+        }
+        let doc = json!({"source":self.file.as_ref().and_then(|p|p.file_name()).map(|p|p.to_string_lossy()),"version":env!("CARGO_PKG_VERSION"),"unit":unit,"um_per_px":scale,"panel":self.index,"bounds":self.bounds,"bits":f.bits,"group":self.group,"material":self.material,"series":series,"intercepts":line_stats,"records":data,"roi":self.region,"roi_exclude_annotation":self.mask,"particle_exclude_annotation":self.grain_mask,"legacy":self.legacy,"area_percent_minus_current_plus":phase,"roi_stats":self.result.as_ref().map(|r|&r.stats),"particles":self.grains.as_ref().map(|a|&a.report),"edits":self.changes});
+        let dir = (1..=9999)
+            .map(|i| parent.join(format!("Liji-materials-{i:03}")))
+            .find(|p| !p.exists())
+            .ok_or("请选择其他目录")?;
+        fs::create_dir(&dir).map_err(|e| e.to_string())?;
+        let mut html=String::from("<!doctype html><meta charset=utf-8><title>Liji · Materials</title><style>body{max-width:940px;margin:3% auto;font:16px/1.6 system-ui;color:#193347}h1{border-top:6px solid teal}img{width:100%;break-inside:avoid}a{color:teal}</style><h1>材料显微分析</h1>");
+        write!(html,"<p>P{} · {} bit · {}　<a href='summary.csv'>描述统计</a>　<a href='measurements.csv'>原始数值</a>　<a href='sections.csv'>截线</a>　<a href='materials.json'>复核参数</a></p>",self.index,f.bits,unit).unwrap();
+        if let Some(v) = phase {
+            write!(
+                html,
+                "<p>{} {:.6}%　阈值 −1 / +1 灰度级　{:.6}% / {:.6}%</p>",
+                if self.material.pores {
+                    "二维孔隙面积率"
+                } else {
+                    "目标面积率"
+                },
+                v[1],
+                v[0],
+                v[2]
+            )
+            .unwrap();
+        }
+        for row in &series {
+            let s = &row["stats"];
+            let title = match row["series"].as_str() {
+                Some("grains") => "晶粒等效圆直径",
+                Some("particles") => "颗粒等效圆直径",
+                Some("film") => "自动膜厚",
+                _ => "手动膜厚",
+            };
+            write!(
+                html,
+                "<p><b>{title}</b>　n = {}　均值 {} {unit}　SD {} {unit}</p>",
+                s["n"],
+                fmt(s["mean"].as_f64()),
+                fmt(s["sd"].as_f64())
+            )
+            .unwrap();
+            let u = &row["uncertainty"];
+            if !u.is_null() {
+                write!(
+                    html,
+                    "<p>合成标准不确定度 {} µm　扩展不确定度 {} µm　k = {}</p>",
+                    fmt(u["combined"].as_f64()),
+                    fmt(u["expanded"].as_f64()),
+                    u["k"]
+                )
+                .unwrap();
+            }
+        }
+        if let Some(l) = line_stats {
+            write!(
+                html,
+                "<p>平均晶界截距 {} {unit} · 总线长 {:.6} {unit} / {} 次内部穿越</p>",
+                fmt(l.mean),
+                l.total_length,
+                l.crossings
+            )
+            .unwrap();
+        }
+        html.push_str("<p>等效圆直径按入选对象计数。自动膜厚以每次有效截线均值为一条记录。二维面积率不能直接推断三维孔隙率。阈值变化仅用于敏感性检查。未提供完整输入时不报告扩展不确定度。</p>");
+        for (name, title, axis, values, labels) in &figures {
+            figure(
+                &dir,
+                Series {
+                    name,
+                    title,
+                    axis,
+                    values,
+                    labels: labels.as_deref(),
+                },
+            )
+            .map_err(|e| e.to_string())?;
+            write!(html, "<img alt='{title}' src='{name}.svg'>").unwrap();
+        }
+        for (name, content) in [
+            (
+                "materials.json",
+                serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?,
+            ),
+            ("summary.csv", summary),
+            ("measurements.csv", table),
+            ("sections.csv", sections),
+            ("report.html", html),
+        ] {
+            fs::write(dir.join(name), content).map_err(|e| e.to_string())?;
+        }
+        Ok(dir)
+    }
+}

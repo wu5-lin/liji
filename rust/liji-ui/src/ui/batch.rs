@@ -178,6 +178,7 @@ impl Workspace {
                         {
                             v.settings = s;
                             v.grains = None;
+                            v.material.grains = false;
                             v.picks.clear();
                             v.texture = None;
                         }

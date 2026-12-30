@@ -1,5 +1,12 @@
 # Liji Next
 
+## 0.7.0
+
+- Add a materials panel with reviewed grain distributions, manual grain-boundary counts, area fraction threshold sensitivity and separate automatic and manual film thickness measurements.
+- Compute combined and expanded thickness uncertainties from independent repeat measurements and supplied components. Keep missing inputs blank.
+- Export 180 mm vector figures, 3600 × 2200 PNGs, plot data, per-section validity and an offline report. Retain compatibility with earlier Liji Next projects.
+- Center the image canvas and keep the new Windows installation separate from earlier versions.
+
 ## 0.6.0
 
 - Import the saved Python liji/1 revision with verified source pixels, panel calibration, measurements, groups and reproducible edits. Preserve original files and the v0.5.0 project format.

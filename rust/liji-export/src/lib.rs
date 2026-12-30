@@ -1,4 +1,6 @@
+mod figure;
 use ab_glyph::{point, Font, FontArc, ScaleFont};
+pub use figure::{figure, Series};
 use image::{Rgb, RgbImage};
 use liji_report::Summary;
 use std::{fmt::Write, io, path::Path};
@@ -180,6 +182,7 @@ pub fn font_bytes() -> impl Iterator<Item = Vec<u8>> {
         "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc".into(),
         fonts.join("segoeui.ttf"),
         "/System/Library/Fonts/Helvetica.ttc".into(),
+        "/System/Library/Fonts/Supplemental/Arial.ttf".into(),
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into(),
     ]
     .into_iter()

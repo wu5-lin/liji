@@ -175,9 +175,14 @@ fn section(f: &Frame, a: Point, b: Point, polarity: f64) -> Result<([Point; 2], 
 }
 impl Query {
     pub fn read(&self, f: &Frame, scale: Option<f64>) -> Result<Reading> {
-        if self.kind != "width" {
+        if !matches!(self.kind.as_str(), "width" | "film") {
+            let kind = match self.kind.as_str() {
+                "film_manual" => "length",
+                "intercept" if self.count <= 1_000_000 => "length",
+                s => s,
+            };
             return Ok(Reading {
-                value: measure(&self.kind, &self.points, scale)?,
+                value: measure(kind, &self.points, scale)?,
                 sections: vec![],
                 sd: None,
             });

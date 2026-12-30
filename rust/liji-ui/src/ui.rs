@@ -11,7 +11,7 @@ use std::path::PathBuf;
 const TEAL: Color32 = Color32::from_rgb(0, 117, 107);
 const INK: Color32 = Color32::from_rgb(23, 48, 66);
 const GOLD: Color32 = Color32::from_rgb(255, 199, 73);
-const TOOLS: [(&str, &str, usize); 7] = [
+const TOOLS: [(&str, &str, usize); 10] = [
     ("矩形", "rect", 2),
     ("多边形", "polygon", 0),
     ("排除框", "exclude", 2),
@@ -19,9 +19,16 @@ const TOOLS: [(&str, &str, usize); 7] = [
     ("夹角", "angle", 3),
     ("面积", "area", 0),
     ("测宽", "width", 2),
+    ("自动厚度", "film", 2),
+    ("手动厚度", "film_manual", 2),
+    ("晶界截线", "intercept", 2),
 ];
 #[derive(Default)]
 struct Lab {
+    material: liji_project::Material,
+    materials_open: bool,
+    expand_scale: bool,
+    crossings: String,
     file: Option<PathBuf>,
     bounds: Bounds,
     draft: Bounds,
@@ -93,6 +100,7 @@ impl Lab {
             .bar
             .and_then(|b| b.scale(um, self.legacy))
             .ok_or("请核对标尺及实际长度")?;
+        self.material.independent = false;
         self.scale = scale.to_string();
         self.invalidate();
         self.applied = Some(um);
@@ -131,8 +139,10 @@ impl Lab {
         {
             self.picks.clear();
             self.grains = None;
+            self.material.grains = false;
         }
         self.result = None;
+        self.material.pores = false;
         self.texture = None;
         self.original = false;
         self.note = "设置已变更，请重新分析".into();
@@ -200,13 +210,28 @@ impl Lab {
             let q = Query {
                 kind: kind.into(),
                 points: pts,
-                count: self.count,
+                count: if kind == "intercept" {
+                    self.crossings
+                        .trim()
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|n| *n <= 1_000_000)
+                        .ok_or("请输入晶界交点数")?
+                } else {
+                    self.count
+                },
                 spacing: self.spacing as f64,
             };
             let reading = q.read(
                 self.frame.as_ref().ok_or("请打开图像")?,
                 self.calibration()?,
             )?;
+            if kind == "intercept" {
+                self.crossings.clear();
+            }
+            if matches!(kind, "film" | "film_manual") {
+                self.material.independent = false;
+            }
             self.records.push((q, reading, self.calibration()?));
             self.note = "测量已记录".into();
         }
@@ -279,6 +304,7 @@ impl Lab {
         )?);
         self.texture = None;
         self.original = false;
+        self.material.grains = false;
         self.note = "青色轮廓为入选颗粒，悬停查看粒径".into();
         Ok(())
     }
@@ -293,6 +319,7 @@ impl Lab {
             self.note = match revise::apply(f, a, self.mode, &self.picks, mask.as_deref()) {
                 Ok(c) => {
                     self.changes.push(c);
+                    self.material.grains = false;
                     self.texture = None;
                     self.original = false;
                     format!("已更新 · 当前保留 {} 个颗粒", a.report.particles.len())
@@ -308,6 +335,7 @@ impl Lab {
         }
         if let (Some(f), Some(a), Some(c)) = (&self.frame, &mut self.grains, self.changes.pop()) {
             revise::undo(f, a, c);
+            self.material.grains = false;
             self.texture = None;
             self.note = "已撤销上一步修正".into();
         }
@@ -397,6 +425,7 @@ impl Lab {
                 self.changes.clear();
                 self.picks.clear();
                 self.grains = None;
+                self.material.grains = false;
                 self.texture = None;
                 self.note = "参数已更改，请重新识别".into();
             }
@@ -483,10 +512,39 @@ impl Lab {
             ui.label("没有符合当前条件的颗粒。");
         }
     }
+    fn profile_controls(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label("截线数");
+            egui::ComboBox::from_id_salt("count")
+                .selected_text(self.count.to_string())
+                .show_ui(ui, |ui| {
+                    for n in [1, 3, 5, 7, 9] {
+                        ui.selectable_value(&mut self.count, n, n.to_string());
+                    }
+                });
+            ui.label("间距");
+            ui.add(
+                egui::DragValue::new(&mut self.spacing)
+                    .range(1..=999)
+                    .suffix(" px"),
+            );
+        });
+    }
     fn controls(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing = Vec2::new(7., 9.);
         ui.add_enabled_ui(self.changes.is_empty(), |ui| {
-            ui.heading(RichText::new("01    比例尺标定").color(TEAL));
+            if self.materials_open && self.calibration().ok().flatten().is_some() {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("当前视野").color(TEAL).strong());
+                    ui.label(format!("{:.8} µm/px", self.calibration().unwrap().unwrap()));
+                    ui.toggle_value(&mut self.expand_scale, "调整标定");
+                });
+                if !self.expand_scale {
+                    return;
+                }
+            } else {
+                ui.heading(RichText::new("比例尺标定").color(TEAL));
+            }
             if let Some(b) = self.bar {
                 ui.horizontal(|ui| {
                     ui.colored_label(TEAL, format!("{:.6} px", b.edge(self.legacy).width_px));
@@ -517,6 +575,7 @@ impl Lab {
                 {
                     self.clear_auto();
                     self.grains = None;
+                    self.material.grains = false;
                     self.picks.clear();
                 }
                 if !self.grain_view
@@ -544,6 +603,7 @@ impl Lab {
                     .changed()
                 {
                     self.applied = None;
+                    self.material.independent = false;
                     self.invalidate();
                 }
                 ui.label("µm / px");
@@ -551,15 +611,39 @@ impl Lab {
         });
         ui.separator();
         ui.horizontal(|ui| {
-            let prev = self.grain_view;
-            ui.selectable_value(&mut self.grain_view, false, "ROI 与几何");
-            ui.selectable_value(&mut self.grain_view, true, "颗粒与粒径");
-            if prev != self.grain_view {
+            let prev = (self.grain_view, self.materials_open);
+            for (i, label) in ["ROI 与几何", "颗粒", "材料分析"].iter().enumerate() {
+                if ui
+                    .selectable_label(
+                        if i == 2 {
+                            self.materials_open
+                        } else {
+                            !self.materials_open && self.grain_view == (i == 1)
+                        },
+                        *label,
+                    )
+                    .clicked()
+                {
+                    if self.materials_open && i == 2 {
+                        continue;
+                    }
+                    self.materials_open = i == 2;
+                    self.grain_view = i == 1;
+                    if self.materials_open {
+                        self.tool = 7;
+                    } else if self.tool >= 7 {
+                        self.tool = 0;
+                    }
+                }
+            }
+            if prev != (self.grain_view, self.materials_open) {
                 self.original = false;
                 self.texture = None;
                 self.pending.clear();
                 self.picks.clear();
-                self.note = if self.grain_view {
+                self.note = if self.materials_open {
+                    "材料分析 · 先确认标尺与测量对象"
+                } else if self.grain_view {
                     "颗粒统计使用当前整张子图"
                 } else {
                     "已返回 ROI 与几何测量"
@@ -567,6 +651,10 @@ impl Lab {
                 .into();
             }
         });
+        if self.materials_open {
+            self.material_controls(ui);
+            return;
+        }
         if self.grain_view {
             self.grain_controls(ui);
             return;
@@ -583,22 +671,7 @@ impl Lab {
             });
         }
         if self.tool == 6 {
-            ui.horizontal(|ui| {
-                ui.label("截线数");
-                egui::ComboBox::from_id_salt("count")
-                    .selected_text(self.count.to_string())
-                    .show_ui(ui, |ui| {
-                        for n in [1, 3, 5, 7, 9] {
-                            ui.selectable_value(&mut self.count, n, n.to_string());
-                        }
-                    });
-                ui.label("间距");
-                ui.add(
-                    egui::DragValue::new(&mut self.spacing)
-                        .range(1..=999)
-                        .suffix(" px"),
-                );
-            });
+            self.profile_controls(ui);
         }
         ui.label(match self.tool {
             0 | 2 => "点选两个对角。重画选区会清空排除框。",
@@ -714,7 +787,12 @@ impl Lab {
     }
     fn complete(&mut self) {
         if let Err(e) = self.finish() {
-            self.note = format!("请检查取点  ·  {e}");
+            self.note = match (self.tool, e) {
+                (7, "outside") => "截线超出图像，请调整起止点".into(),
+                (7, "short") => "请延长截线并在膜层两侧保留背景".into(),
+                (7, _) => "未找到清晰的单层边界，请重新取点或手动测厚".into(),
+                _ => format!("请检查取点  ·  {e}"),
+            };
             self.pending.pop();
         }
     }
@@ -723,7 +801,17 @@ impl Lab {
             return;
         }
         if self.tool >= 3 {
-            self.records.pop();
+            if self.materials_open {
+                if let Some(i) = self.records.iter().rposition(|(q, _, _)| {
+                    matches!(q.kind.as_str(), "film_manual" | "film" | "intercept")
+                }) {
+                    self.records.remove(i);
+                    self.material.independent = false;
+                }
+            } else {
+                self.material.independent = false;
+                self.records.pop();
+            }
         } else {
             if self.region.exclusions.pop().is_none() {
                 self.region.points.clear()
@@ -778,9 +866,12 @@ impl Lab {
         let size = Vec2::new(f.w as f32, f.h as f32);
         let fit = (ui.available_width() / size.x).min(ui.available_height() / size.y);
         let draw = size * fit * self.zoom;
+        let viewport = ui.available_size();
         let mut clicked = None;
         egui::ScrollArea::both().show(ui, |ui| {
-            let (rect, response) = ui.allocate_exact_size(draw, egui::Sense::click());
+            let (stage, _) = ui.allocate_exact_size(draw.max(viewport), egui::Sense::hover());
+            let rect = egui::Rect::from_center_size(stage.center(), draw);
+            let response = ui.interact(rect, ui.id().with("micrograph"), egui::Sense::click());
             let painter = ui.painter_at(rect);
             painter.image(
                 tex,
@@ -835,8 +926,10 @@ impl Lab {
                 trace(&self.picks[start..], false, Color32::LIGHT_RED);
                 if response.clicked() && self.mode != Tool::Inspect {
                     if let Some(pt) = response.interact_pointer_pos() {
-                        let frac = (pt - rect.min) / draw;
-                        clicked = Some([frac.x as f64 * f.w as f64, frac.y as f64 * f.h as f64]);
+                        clicked = Some([
+                            (pt.x as f64 - rect.min.x as f64) * f.w as f64 / draw.x as f64,
+                            (pt.y as f64 - rect.min.y as f64) * f.h as f64 / draw.y as f64,
+                        ]);
                     }
                 }
             }
@@ -880,6 +973,16 @@ impl Lab {
                 if self.picks.len() == n {
                     self.correct();
                 }
+                return;
+            }
+            if self.tool == 9
+                && !self
+                    .crossings
+                    .trim()
+                    .parse::<usize>()
+                    .is_ok_and(|x| x <= 1_000_000)
+            {
+                self.note = "先输入实际晶界交点数，再绘制截线".into();
                 return;
             }
             self.pending.push(pt);
@@ -1213,6 +1316,15 @@ impl eframe::App for Workspace {
                         }
                     }
                     let view = &mut self.views[self.active];
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("论文图表").color(Color32::WHITE))
+                                .fill(TEAL),
+                        )
+                        .clicked()
+                    {
+                        view.export_material_dialog();
+                    }
                     if ui.button("导出 JSON").clicked() {
                         if let Err(e) = view.export() {
                             view.note = e
@@ -1365,14 +1477,24 @@ impl Lab {
             });
         });
         egui::SidePanel::right("measure")
-            .exact_width(338.)
+            .exact_width(if self.materials_open { 388. } else { 342. })
             .frame(egui::Frame::new().inner_margin(16).fill(Color32::WHITE))
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     ui.add_enabled_ui(self.frame.is_some(), |ui| self.controls(ui));
                 });
             });
-        egui::CentralPanel::default().show(ctx, |ui| self.canvas(ui));
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .inner_margin(12)
+                    .fill(if self.frame.is_some() {
+                        Color32::from_rgb(29, 44, 58)
+                    } else {
+                        Color32::from_rgb(237, 244, 249)
+                    }),
+            )
+            .show(ctx, |ui| self.canvas(ui));
         if let Some(dir) = &self.smoke {
             let dir = dir.clone();
             self.ticks += 1;
@@ -1392,9 +1514,47 @@ impl Lab {
                             .unwrap();
                     }
                 }
+                if dir.join("dark.flag").exists() {
+                    self.region.dark = true;
+                }
                 self.analyze().unwrap();
+                if dir.join("materials.flag").exists() {
+                    self.grain_view = false;
+                    self.materials_open = true;
+                    self.texture = None;
+                    self.tool = 7;
+                    self.save_materials(&dir).unwrap();
+                }
             }
-            if self.ticks == 5 {
+            if dir.join("materials.flag").exists() {
+                if self.ticks == 5 {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+                }
+                let shot = ctx.input(|i| {
+                    i.events.iter().find_map(|e| match e {
+                        egui::Event::Screenshot { image, .. } => Some(image.clone()),
+                        _ => None,
+                    })
+                });
+                if let Some(im) = shot {
+                    let raw: Vec<u8> = im.pixels.iter().flat_map(|p| p.to_array()).collect();
+                    image::save_buffer(
+                        dir.join("preview.png"),
+                        &raw,
+                        im.width() as u32,
+                        im.height() as u32,
+                        image::ColorType::Rgba8,
+                    )
+                    .unwrap();
+                }
+            }
+            if self.ticks
+                == if dir.join("materials.flag").exists() {
+                    12
+                } else {
+                    5
+                }
+            {
                 let s = &self.result.as_ref().unwrap().stats;
                 std::fs::write(
                     dir.join("view.json"),
@@ -1564,5 +1724,6 @@ mod tests {
 
 mod batch;
 mod legacy;
+mod materials;
 mod session;
 mod worker;
