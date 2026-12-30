@@ -94,7 +94,7 @@ pub struct ResultMap {
     pub target: Vec<u8>,
     pub overlay: Vec<u8>,
 }
-fn fill(f: &Frame, p: &[Point], out: &mut [u8], value: u8) -> Result<(), &'static str> {
+pub(crate) fn fill(f: &Frame, p: &[Point], out: &mut [u8], value: u8) -> Result<(), &'static str> {
     if p.is_empty() {
         out.fill(value);
         return Ok(());

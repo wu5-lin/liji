@@ -1,8 +1,10 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 mod bench;
+mod charts;
 mod geometry;
 mod panels;
 mod particles;
+mod revise;
 mod roi;
 mod split;
 mod ui;

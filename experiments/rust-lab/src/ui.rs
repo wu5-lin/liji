@@ -1,7 +1,9 @@
 use crate::{
+    charts,
     geometry::{Point, Query, Reading},
     panels::{Bar, Bounds},
     particles::{self, Analysis, Settings},
+    revise::{self, Change, Tool},
     roi::{self, Frame, Region, ResultMap},
 };
 use eframe::egui::{self, Color32, Pos2, RichText, Stroke, TextureHandle, Vec2};
@@ -22,6 +24,7 @@ const TOOLS: [(&str, &str, usize); 7] = [
 struct Lab {
     file: Option<PathBuf>,
     bounds: Bounds,
+    draft: Bounds,
     index: usize,
     bar: Option<Bar>,
     length: String,
@@ -34,6 +37,11 @@ struct Lab {
     region: Region,
     result: Option<ResultMap>,
     grain_view: bool,
+    included: bool,
+    group: String,
+    changes: Vec<Change>,
+    mode: Tool,
+    picks: Vec<Point>,
     grains: Option<Analysis>,
     settings: Settings,
     grain_mask: bool,
@@ -62,9 +70,16 @@ impl Lab {
             "未识别可靠标尺，可手动输入比例尺"
         };
         Self {
+            group: if index == 0 {
+                "样品 1".into()
+            } else {
+                format!("P{index}")
+            },
+            included: detect,
             file: Some(file),
             frame: Some(frame),
             bounds,
+            draft: bounds,
             index,
             bar,
             show_bar: true,
@@ -78,8 +93,8 @@ impl Lab {
             .bar
             .and_then(|b| b.scale(um, self.legacy))
             .ok_or("请核对标尺及实际长度")?;
-        self.invalidate();
         self.scale = scale.to_string();
+        self.invalidate();
         self.applied = Some(um);
         self.note = "已按当前子图标定，请重新分析 ROI".into();
         Ok(())
@@ -108,7 +123,15 @@ impl Lab {
         }
     }
     fn invalidate(&mut self) {
-        self.grains = None;
+        if self.changes.is_empty()
+            && self
+                .grains
+                .as_ref()
+                .is_some_and(|a| self.calibration().ok().flatten() != Some(a.report.scale))
+        {
+            self.picks.clear();
+            self.grains = None;
+        }
         self.result = None;
         self.texture = None;
         self.original = false;
@@ -192,7 +215,7 @@ impl Lab {
     }
     fn export(&self) -> Result<(), String> {
         let frame = self.frame.as_ref().ok_or("请先打开图像")?;
-        if !self.pending.is_empty() {
+        if !self.pending.is_empty() || !self.picks.is_empty() {
             return Err("请先完成取点".into());
         }
         if self.result.is_none() && self.records.is_empty() && self.grains.is_none() {
@@ -211,6 +234,7 @@ impl Lab {
  "width":frame.w,"height":frame.h,"bits":frame.bits,"um_per_px":scale,
  "region":self.result.as_ref().map(|_|&self.region),"roi":self.result.as_ref().map(|r|&r.stats),
  "particle_mask_annotations":self.grain_mask,"particle_scope":"panel",
+        "group":self.group,"corrections":self.changes,
         "particle_analysis":self.grains.as_ref().map(|g|&g.report),
         "geometry":measurements});
         if let Some(path) = rfd::FileDialog::new()
@@ -243,6 +267,10 @@ impl Lab {
         } else {
             None
         };
+        if !self.changes.is_empty() {
+            return Err("请先撤销手动修正，或直接使用修正结果");
+        }
+        self.picks.clear();
         self.grains = Some(particles::analyze(
             f,
             blocked.as_deref(),
@@ -254,53 +282,137 @@ impl Lab {
         self.note = "青色轮廓为入选颗粒，悬停查看粒径".into();
         Ok(())
     }
+    fn correct(&mut self) {
+        let mask = if self.grain_mask {
+            self.bar
+                .map(|b| b.mask(self.frame.as_ref().unwrap(), self.legacy))
+        } else {
+            None
+        };
+        if let (Some(f), Some(a)) = (&self.frame, &mut self.grains) {
+            self.note = match revise::apply(f, a, self.mode, &self.picks, mask.as_deref()) {
+                Ok(c) => {
+                    self.changes.push(c);
+                    self.texture = None;
+                    self.original = false;
+                    format!("已更新 · 当前保留 {} 个颗粒", a.report.particles.len())
+                }
+                Err(e) => e.into(),
+            };
+        }
+        self.picks.clear();
+    }
+    fn undo_grain(&mut self) {
+        if self.picks.pop().is_some() {
+            return;
+        }
+        if let (Some(f), Some(a), Some(c)) = (&self.frame, &mut self.grains, self.changes.pop()) {
+            revise::undo(f, a, c);
+            self.texture = None;
+            self.note = "已撤销上一步修正".into();
+        }
+    }
+    fn edit_controls(&mut self, ui: &mut egui::Ui) {
+        ui.separator();
+        ui.heading("轮廓修正");
+        let old = self.mode;
+        ui.horizontal_wrapped(|ui| {
+            for (m, name) in [
+                (Tool::Inspect, "查看"),
+                (Tool::Exclude, "剔除"),
+                (Tool::Merge, "合并"),
+                (Tool::Split, "切分"),
+                (Tool::Add, "补画"),
+                (Tool::Redraw, "重画"),
+            ] {
+                ui.selectable_value(&mut self.mode, m, name);
+            }
+        });
+        if old != self.mode {
+            self.picks.clear();
+            self.original = false;
+            self.texture = None;
+        }
+        ui.small(match self.mode {
+            Tool::Inspect => "悬停查看编号与粒径",
+            Tool::Exclude => "单击颗粒剔除，可撤销",
+            Tool::Merge => "依次点选两枚相邻颗粒",
+            Tool::Split => "先选颗粒，再点切线两端，均须越过边缘",
+            Tool::Add => "沿漏检轮廓取点，按 Enter 闭合",
+            Tool::Redraw => "先选颗粒，再沿新轮廓取点并闭合",
+        });
+        ui.horizontal_wrapped(|ui| {
+            if matches!(self.mode, Tool::Add | Tool::Redraw) && ui.button("闭合").clicked() {
+                self.correct();
+            }
+            if ui.button("取消取点").clicked() {
+                self.picks.clear();
+            }
+            if ui
+                .button(format!("撤销 ({})", self.changes.len()))
+                .clicked()
+            {
+                self.undo_grain();
+            }
+        });
+        if !self.changes.is_empty() {
+            ui.colored_label(TEAL, "已修正 · 参数已锁定，撤销后可更改");
+        }
+    }
     fn grain_controls(&mut self, ui: &mut egui::Ui) {
         ui.heading("颗粒分析");
         ui.small("按当前整张子图统计，不使用 ROI 选区");
-        let before = (self.settings, self.grain_mask);
-        if self.bar.is_some() {
-            ui.checkbox(&mut self.grain_mask, "屏蔽顶部 16% 和标尺区");
-        }
-        let s = &mut self.settings;
-        ui.horizontal(|ui| {
-            ui.label("粒径");
-            ui.add(
-                egui::DragValue::new(&mut s.min_um)
-                    .speed(0.05)
-                    .range(0.0..=1e9),
-            );
-            ui.label("至");
-            ui.add(
-                egui::DragValue::new(&mut s.max_um)
-                    .speed(0.1)
-                    .range(0.0..=1e9),
-            );
-            ui.label("µm");
-        });
-        ui.horizontal(|ui| {
-            ui.label("阈值偏移");
-            ui.add(egui::DragValue::new(&mut s.offset).range(-255..=255));
-            ui.checkbox(&mut s.dark, "暗色颗粒");
-        });
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut s.split, "拆分粘连");
-            ui.checkbox(&mut s.drop_border, "排除触边");
-        });
-        if before != (self.settings, self.grain_mask) {
-            self.grains = None;
-            self.texture = None;
-            self.note = "参数已更改，请重新识别".into();
-        }
-        if ui
-            .add_sized(
-                [ui.available_width(), 34.],
-                egui::Button::new(RichText::new("识别颗粒").color(Color32::WHITE)).fill(TEAL),
-            )
-            .clicked()
-        {
-            if let Err(e) = self.measure_grains() {
-                self.note = e.into();
+        ui.add_enabled_ui(self.changes.is_empty(), |ui| {
+            let before = (self.settings, self.grain_mask);
+            if self.bar.is_some() {
+                ui.checkbox(&mut self.grain_mask, "屏蔽顶部 16% 和标尺区");
             }
+            let s = &mut self.settings;
+            ui.horizontal(|ui| {
+                ui.label("粒径");
+                ui.add(
+                    egui::DragValue::new(&mut s.min_um)
+                        .speed(0.05)
+                        .range(0.0..=1e9),
+                );
+                ui.label("至");
+                ui.add(
+                    egui::DragValue::new(&mut s.max_um)
+                        .speed(0.1)
+                        .range(0.0..=1e9),
+                );
+                ui.label("µm");
+            });
+            ui.horizontal(|ui| {
+                ui.label("阈值偏移");
+                ui.add(egui::DragValue::new(&mut s.offset).range(-255..=255));
+                ui.checkbox(&mut s.dark, "暗色颗粒");
+            });
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut s.split, "拆分粘连");
+                ui.checkbox(&mut s.drop_border, "排除触边");
+            });
+            if before != (self.settings, self.grain_mask) {
+                self.changes.clear();
+                self.picks.clear();
+                self.grains = None;
+                self.texture = None;
+                self.note = "参数已更改，请重新识别".into();
+            }
+            if ui
+                .add_sized(
+                    [ui.available_width(), 34.],
+                    egui::Button::new(RichText::new("识别颗粒").color(Color32::WHITE)).fill(TEAL),
+                )
+                .clicked()
+            {
+                if let Err(e) = self.measure_grains() {
+                    self.note = e.into();
+                }
+            }
+        });
+        if self.grains.is_some() {
+            self.edit_controls(ui);
         }
         let Some(a) = &self.grains else { return };
         let r = &a.report;
@@ -372,65 +484,69 @@ impl Lab {
     }
     fn controls(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing = Vec2::new(7., 9.);
-        ui.heading("比例尺标定");
-        if let Some(b) = self.bar {
-            ui.horizontal(|ui| {
-                ui.colored_label(TEAL, format!("{:.6} px", b.edge(self.legacy).width_px));
-                ui.checkbox(&mut self.show_bar, "显示端点");
+        ui.add_enabled_ui(self.changes.is_empty(), |ui| {
+            ui.heading("比例尺标定");
+            if let Some(b) = self.bar {
+                ui.horizontal(|ui| {
+                    ui.colored_label(TEAL, format!("{:.6} px", b.edge(self.legacy).width_px));
+                    ui.checkbox(&mut self.show_bar, "显示端点");
+                });
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(
+                            egui::TextEdit::singleline(&mut self.length)
+                                .desired_width(96.)
+                                .hint_text("标尺长度"),
+                        )
+                        .changed()
+                    {
+                        self.clear_auto();
+                    }
+                    ui.label("µm");
+                    if ui.button("确认标定").clicked() {
+                        let um = self.length.trim().parse().unwrap_or_default();
+                        if let Err(msg) = self.apply_bar(um) {
+                            self.note = msg.into();
+                        }
+                    }
+                });
+                if ui
+                    .checkbox(&mut self.legacy, "复现旧版插值 (v0.8.0)")
+                    .changed()
+                {
+                    self.clear_auto();
+                    self.grains = None;
+                    self.picks.clear();
+                }
+                if !self.grain_view
+                    && ui
+                        .checkbox(&mut self.mask, "排除顶部 16% 和标尺区")
+                        .changed()
+                {
+                    self.invalidate();
+                }
+            } else {
+                ui.small("无可用标尺，请手动标定或用像素。");
+            }
+            ui.small(if self.applied.is_some() {
+                "已标定 · 手动修改下方数值将覆盖标定"
+            } else {
+                "手动比例尺 · 留空按像素测量"
             });
             ui.horizontal(|ui| {
                 if ui
                     .add(
-                        egui::TextEdit::singleline(&mut self.length)
-                            .desired_width(96.)
-                            .hint_text("标尺长度"),
+                        egui::TextEdit::singleline(&mut self.scale)
+                            .hint_text("留空使用像素")
+                            .desired_width(143.),
                     )
                     .changed()
                 {
-                    self.clear_auto();
+                    self.applied = None;
+                    self.invalidate();
                 }
-                ui.label("µm");
-                if ui.button("确认标定").clicked() {
-                    let um = self.length.trim().parse().unwrap_or_default();
-                    if let Err(msg) = self.apply_bar(um) {
-                        self.note = msg.into();
-                    }
-                }
+                ui.label("µm / px");
             });
-            if ui
-                .checkbox(&mut self.legacy, "复现旧版插值 (v0.8.0)")
-                .changed()
-            {
-                self.clear_auto();
-            }
-            if !self.grain_view
-                && ui
-                    .checkbox(&mut self.mask, "排除顶部 16% 和标尺区")
-                    .changed()
-            {
-                self.invalidate();
-            }
-        } else {
-            ui.small("无可用标尺，请手动标定或用像素。");
-        }
-        ui.small(if self.applied.is_some() {
-            "已标定 · 手动修改下方数值将覆盖标定"
-        } else {
-            "手动比例尺 · 留空按像素测量"
-        });
-        ui.horizontal(|ui| {
-            if ui
-                .add(
-                    egui::TextEdit::singleline(&mut self.scale)
-                        .hint_text("留空使用像素")
-                        .desired_width(143.),
-                )
-                .changed()
-            {
-                self.applied = None;
-                self.invalidate();
-            }
-            ui.label("µm / px");
         });
         ui.separator();
         ui.horizontal(|ui| {
@@ -441,6 +557,7 @@ impl Lab {
                 self.original = false;
                 self.texture = None;
                 self.pending.clear();
+                self.picks.clear();
                 self.note = if self.grain_view {
                     "颗粒统计使用当前整张子图"
                 } else {
@@ -617,8 +734,16 @@ impl Lab {
         let Some(f) = &self.frame else {
             ui.vertical_centered(|ui| {
                 ui.add_space(ui.available_height() * 0.34);
-                ui.heading("打开图像或拖到这里");
-                ui.label("本地分析   /   8 位图像与 16 位灰度图");
+                ui.label(
+                    RichText::new("L I J I   /   M I C R O S C O P Y")
+                        .color(TEAL)
+                        .strong(),
+                );
+                ui.add_space(12.);
+                ui.heading(RichText::new("拖入一张或多张显微图像").color(INK).size(25.));
+                ui.add_space(8.);
+                ui.label("单图测量与轮廓修正    ·    多视野分析与分组对比");
+                ui.small("PNG、TIFF、BMP、JPEG    /    仅在本机处理");
             });
             return;
         };
@@ -702,6 +827,19 @@ impl Lab {
             }
             trace(&self.pending, false, Color32::WHITE);
             if self.grain_view {
+                let start = usize::from(
+                    matches!(self.mode, Tool::Split | Tool::Redraw) && !self.picks.is_empty(),
+                );
+                trace(&self.picks[..start], false, GOLD);
+                trace(&self.picks[start..], false, Color32::LIGHT_RED);
+                if response.clicked() && self.mode != Tool::Inspect {
+                    if let Some(pt) = response.interact_pointer_pos() {
+                        let frac = (pt - rect.min) / draw;
+                        clicked = Some([frac.x as f64 * f.w as f64, frac.y as f64 * f.h as f64]);
+                    }
+                }
+            }
+            if self.grain_view {
                 if let (Some(result), Some(pt)) = (&self.grains, response.hover_pos()) {
                     let frac = (pt - rect.min) / draw;
                     let x = ((frac.x * f.w as f32) as usize).min(f.w - 1);
@@ -728,6 +866,19 @@ impl Lab {
             }
         });
         if let Some(pt) = clicked {
+            if self.grain_view {
+                self.picks.push(pt);
+                let n = match self.mode {
+                    Tool::Exclude => 1,
+                    Tool::Merge => 2,
+                    Tool::Split => 3,
+                    _ => 0,
+                };
+                if self.picks.len() == n {
+                    self.correct();
+                }
+                return;
+            }
             self.pending.push(pt);
             if self.pending.len() == TOOLS[self.tool].2 {
                 self.complete()
@@ -735,12 +886,26 @@ impl Lab {
         }
     }
 }
+#[derive(Default)]
 struct Workspace {
+    comparison_test: Option<PathBuf>,
+    preview_ticks: u8,
+    compare: bool,
+    common: String,
+    status: String,
+    queue: std::collections::VecDeque<usize>,
+    failures: Vec<String>,
     views: Vec<Lab>,
     active: usize,
 }
 impl Workspace {
     fn open(&mut self, path: PathBuf) {
+        let path = path.canonicalize().unwrap_or(path);
+        if self.views.iter().any(|v| v.file.as_ref() == Some(&path)) {
+            self.failures.push("文件已在列表中".into());
+            return;
+        }
+
         match Frame::load(&path) {
             Ok(frame) => {
                 let boxes = frame.split();
@@ -759,16 +924,76 @@ impl Workspace {
                 }
                 let full = frame.bounds();
                 views.insert(0, Lab::view(path, frame, full, 0, !split));
-                self.views = views;
-                self.active = usize::from(split);
+                if self.views[0].file.is_none() {
+                    self.views.clear();
+                } else {
+                    self.views[self.active].texture = None;
+                }
+                self.active = self.views.len() + usize::from(split);
+                let number = self.views.iter().filter(|v| v.index == 0).count() + 1;
+                for v in &mut views {
+                    v.group = if v.index == 0 {
+                        format!("样品 {number}")
+                    } else {
+                        format!("样品 {number} P{}", v.index)
+                    };
+                }
+                self.views.extend(views);
+                self.status.clear();
             }
-            Err(e) => self.views[self.active].note = format!("打开失败  ·  {e}"),
+            Err(e) => self.failures.push(format!("{} · {e}", path.display())),
         }
+    }
+    fn recrop(&mut self, index: usize, bounds: Bounds) -> Result<(), &'static str> {
+        let view = &self.views[index];
+        if view.index == 0
+            || !view.changes.is_empty()
+            || !view.records.is_empty()
+            || !view.pending.is_empty()
+            || !view.picks.is_empty()
+        {
+            return Err("请先完成取点并撤销已有手动记录，再调整边界");
+        }
+        let full = self
+            .views
+            .iter()
+            .find(|v| v.file == view.file && v.index == 0)
+            .and_then(|v| v.frame.as_ref())
+            .ok_or("缺少原图")?;
+        let [a, b, c, d] = bounds;
+        if a >= b || b > full.h || c >= d || d > full.w {
+            return Err("边界超出图像或范围为空");
+        }
+        for v in &self.views {
+            if v.file == view.file && v.index > 0 && v.index != view.index {
+                let [r, t, x, y] = v.bounds;
+                if a < t && b > r && c < y && d > x {
+                    return Err("边界会覆盖其他面板，请先调整相邻面板");
+                }
+            }
+        }
+        if view.bounds == bounds {
+            return Ok(());
+        }
+        let mut replacement = Lab::view(
+            view.file.clone().unwrap(),
+            full.crop(bounds),
+            bounds,
+            view.index,
+            true,
+        );
+        replacement.group = view.group.clone();
+        replacement.included = view.included;
+        replacement.settings = view.settings;
+        replacement.legacy = view.legacy;
+        replacement.note = "边界已修改，请重新核对标尺和选区".into();
+        self.views[index] = replacement;
+        Ok(())
     }
     fn save_crops(&self, dir: &std::path::Path) -> Result<(), String> {
         let folder = dir.join(format!(
             "{}-panels",
-            self.views[0]
+            self.views[self.active]
                 .file
                 .as_ref()
                 .and_then(|p| p.file_stem())
@@ -776,7 +1001,11 @@ impl Workspace {
                 .to_string_lossy()
         ));
         std::fs::create_dir(&folder).map_err(|e| format!("请选择空位置 · {e}"))?;
-        for view in &self.views[1..] {
+        for view in self
+            .views
+            .iter()
+            .filter(|v| v.index > 0 && v.file == self.views[self.active].file)
+        {
             let path = folder.join(format!("p{:02}.png", view.index));
             view.frame
                 .as_ref()
@@ -789,31 +1018,101 @@ impl Workspace {
 }
 impl eframe::App for Workspace {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        if let Some(path) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))
-        {
-            self.open(path)
+        if let Some(idx) = self.queue.pop_front() {
+            let v = &mut self.views[idx];
+            if v.changes.is_empty() {
+                if let Err(e) = v.measure_grains() {
+                    self.failures.push(format!("视野 {} · {e}", idx + 1));
+                } else {
+                    v.grain_view = true;
+                }
+            }
+            self.status = if self.queue.is_empty() {
+                "批处理结束，请核对入选数量和分组".into()
+            } else {
+                format!("正在分析 · 剩余 {} 个视野", self.queue.len())
+            };
+            ctx.request_repaint();
+        }
+        let busy = !self.queue.is_empty();
+        if !busy {
+            if let Some(dir) = &self.comparison_test {
+                self.preview_ticks += 1;
+                if self.preview_ticks == 3 {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+                }
+                let shot = ctx.input(|i| {
+                    i.events.iter().find_map(|e| match e {
+                        egui::Event::Screenshot { image, .. } => Some(image.clone()),
+                        _ => None,
+                    })
+                });
+                if shot.is_some() || self.preview_ticks >= 15 {
+                    if let Some(im) = shot {
+                        let raw: Vec<u8> = im.pixels.iter().flat_map(|p| p.to_array()).collect();
+                        image::save_buffer(
+                            dir.join("preview.png"),
+                            &raw,
+                            im.width() as u32,
+                            im.height() as u32,
+                            image::ColorType::Rgba8,
+                        )
+                        .unwrap();
+                    }
+                    self.export_set(dir).unwrap();
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                ctx.request_repaint();
+            }
+        }
+        if !busy {
+            let files: Vec<_> = ctx.input(|i| {
+                i.raw
+                    .dropped_files
+                    .iter()
+                    .filter_map(|f| f.path.clone())
+                    .collect()
+            });
+            for path in files {
+                self.open(path);
+            }
         }
         egui::TopBottomPanel::top("nav")
             .frame(egui::Frame::new().inner_margin(15).fill(Color32::WHITE))
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
-                        RichText::new("Liji  /  Rust Lab")
+                        RichText::new("Liji   /   显微分析")
                             .color(INK)
                             .strong()
                             .size(21.),
                     );
                     ui.colored_label(TEAL, concat!(env!("CARGO_PKG_VERSION"), "  实验版"));
                     ui.separator();
-                    if ui.button("打开图像").clicked() {
-                        if let Some(p) = rfd::FileDialog::new()
+                    if ui
+                        .add_enabled(!busy, egui::Button::new("添加图像"))
+                        .clicked()
+                    {
+                        if let Some(paths) = rfd::FileDialog::new()
                             .add_filter("Image", &["png", "tif", "tiff", "bmp", "jpg", "jpeg"])
-                            .pick_file()
+                            .pick_files()
                         {
-                            self.open(p)
+                            for p in paths {
+                                self.open(p);
+                            }
                         }
                     }
-                    if self.views.len() > 1 && ui.button("导出全部子图").clicked() {
+                    ui.selectable_value(&mut self.compare, false, "图像测量");
+                    ui.selectable_value(&mut self.compare, true, "批量与对比");
+                    if self.compare || busy {
+                        return;
+                    }
+                    if self
+                        .views
+                        .iter()
+                        .any(|v| v.file == self.views[self.active].file && v.index > 0)
+                        && ui.button("导出子图").clicked()
+                    {
                         if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                             self.views[self.active].note = match self.save_crops(&dir) {
                                 Ok(()) => "已保存子图 PNG".into(),
@@ -837,40 +1136,122 @@ impl eframe::App for Workspace {
                     );
                 });
             });
+        if busy {
+            self.compare = true;
+        }
+        if !self.failures.is_empty() {
+            egui::TopBottomPanel::top("errors").show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.colored_label(Color32::from_rgb(157, 58, 29), self.failures[0].clone());
+                    if ui
+                        .button(format!("知道了 ({})", self.failures.len()))
+                        .clicked()
+                    {
+                        self.failures.remove(0);
+                    }
+                });
+            });
+        }
+        if self.compare {
+            egui::CentralPanel::default()
+                .frame(
+                    egui::Frame::new()
+                        .fill(Color32::from_rgb(239, 244, 248))
+                        .inner_margin(20),
+                )
+                .show(ctx, |ui| {
+                    egui::ScrollArea::both().show(ui, |ui| self.dashboard(ui, busy));
+                });
+            return;
+        }
         if self.views.len() > 1 {
             egui::TopBottomPanel::top("panels").show(ctx, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(format!("识别到 {} 张子图", self.views.len() - 1));
+                ui.horizontal(|ui| {
                     let prev = self.active;
-                    for (i, v) in self.views.iter().enumerate() {
-                        let name = if i == 0 {
-                            "整图".into()
-                        } else {
-                            format!(
-                                "P{}  {}",
-                                i,
-                                if v.calibration().ok().flatten().is_some() {
-                                    "已标定"
-                                } else if v.bar.is_some() {
-                                    "待确认"
-                                } else {
-                                    "手动"
-                                }
-                            )
-                        };
-                        ui.selectable_value(&mut self.active, i, name);
+                    egui::ComboBox::from_id_salt("field")
+                        .width(340.)
+                        .selected_text(self.views[prev].title())
+                        .show_ui(ui, |ui| {
+                            for (i, v) in self.views.iter().enumerate() {
+                                ui.selectable_value(&mut self.active, i, v.title());
+                            }
+                        });
+                    if ui
+                        .add_enabled(self.active > 0, egui::Button::new("上一张"))
+                        .clicked()
+                    {
+                        self.active -= 1;
+                    }
+                    if ui
+                        .add_enabled(
+                            self.active + 1 < self.views.len(),
+                            egui::Button::new("下一张"),
+                        )
+                        .clicked()
+                    {
+                        self.active += 1;
                     }
                     if prev != self.active {
                         self.views[prev].texture = None;
                     }
+                    ui.colored_label(TEAL, &self.views[self.active].group);
                 });
+                if self.views[self.active].index > 0 {
+                    ui.collapsing("复核子图边界 · 原图坐标，终点不含", |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            let v = &mut self.views[self.active];
+                            for (name, value) in ["起行", "止行", "起列", "止列"]
+                                .into_iter()
+                                .zip(&mut v.draft)
+                            {
+                                ui.label(name);
+                                ui.add(egui::DragValue::new(value));
+                            }
+                            if ui.button("还原输入").clicked() {
+                                v.draft = v.bounds;
+                            }
+                            let draft = v.draft;
+                            if ui.button("应用并重置标定和分析").clicked() {
+                                if let Err(e) = self.recrop(self.active, draft) {
+                                    self.failures.push(e.into());
+                                }
+                            }
+                        });
+                    });
+                }
             });
         }
         self.views[self.active].render(ctx);
     }
 }
 impl Lab {
+    fn title(&self) -> String {
+        let file = self
+            .file
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .unwrap_or_default()
+            .to_string_lossy();
+        if self.index == 0 {
+            format!("{file} · 整图")
+        } else {
+            format!("{file} · P{}", self.index)
+        }
+    }
     fn render(&mut self, ctx: &egui::Context) {
+        if self.grain_view && !ctx.wants_keyboard_input() {
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.picks.clear();
+            }
+            if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Z)) {
+                self.undo_grain();
+            }
+            if matches!(self.mode, Tool::Add | Tool::Redraw)
+                && ctx.input(|i| i.key_pressed(egui::Key::Enter))
+            {
+                self.correct();
+            }
+        }
         if !self.grain_view && !ctx.wants_keyboard_input() {
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.pending.clear()
@@ -892,7 +1273,7 @@ impl Lab {
             });
         });
         egui::SidePanel::right("measure")
-            .exact_width(300.)
+            .exact_width(338.)
             .frame(egui::Frame::new().inner_margin(16).fill(Color32::WHITE))
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
@@ -951,7 +1332,7 @@ pub fn start(path: Option<PathBuf>) -> eframe::Result<()> {
     };
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1110., 735.])
+            .with_inner_size([1280., 830.])
             .with_min_inner_size([790., 515.]),
         ..Default::default()
     };
@@ -975,11 +1356,16 @@ pub fn start(path: Option<PathBuf>) -> eframe::Result<()> {
                     .push("zh".into());
                 ctx.set_fonts(fonts);
             }
-            ctx.set_visuals(egui::Visuals::light());
-            ctx.style_mut(|style| {
+            ctx.set_theme(egui::Theme::Light);
+            ctx.style_mut_of(egui::Theme::Light, |style| {
+                style.spacing.item_spacing = Vec2::new(10., 7.);
+                style.spacing.interact_size.y = 31.;
+                style.visuals.widgets.noninteractive.fg_stroke.color = INK;
+                style.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(226, 236, 242);
+                style.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(193, 225, 225);
                 style.spacing.button_padding = Vec2::new(10., 7.);
-                style.visuals.selection.bg_fill = TEAL;
-                style.visuals.selection.stroke.color = Color32::WHITE;
+                style.visuals.selection.bg_fill = Color32::from_rgb(164, 226, 214);
+                style.visuals.selection.stroke.color = INK;
                 style.visuals.panel_fill = Color32::from_rgb(235, 242, 245);
                 for font in style.text_styles.values_mut() {
                     font.size += 2.;
@@ -988,10 +1374,33 @@ pub fn start(path: Option<PathBuf>) -> eframe::Result<()> {
             let mut app = Workspace {
                 views: vec![Lab::empty()],
                 active: 0,
+                ..Default::default()
             };
             if let Some(dir) = smoke {
                 app.open(dir.join("fixture.png"));
-                app.views[app.active].smoke = Some(dir)
+                if dir.join("second.png").exists() {
+                    app.open(dir.join("second.png"));
+                }
+                if dir.join("compare.flag").exists() {
+                    if let Ok(raw) = std::fs::read(dir.join("bounds.json")) {
+                        let edits: Vec<(usize, Bounds)> = serde_json::from_slice(&raw).unwrap();
+                        for (i, b) in edits {
+                            app.recrop(i, b).unwrap();
+                        }
+                    }
+                    app.common = std::fs::read_to_string(dir.join("calibration.txt")).unwrap();
+                    app.assign_length().unwrap();
+                    for (i, v) in app.views.iter_mut().enumerate() {
+                        if v.included {
+                            v.group = format!("测试分组 {}", 1 + i.saturating_sub(1) / 2);
+                            app.queue.push_back(i);
+                        }
+                    }
+                    app.compare = true;
+                    app.comparison_test = Some(dir);
+                } else {
+                    app.views[app.active].smoke = Some(dir);
+                }
             } else if let Some(p) = path {
                 app.open(p)
             }
@@ -1021,6 +1430,7 @@ mod tests {
         let mut ws = Workspace {
             views: vec![Lab::empty(), make(1), make(2)],
             active: 1,
+            ..Default::default()
         };
         ws.views[1].apply_bar(20.).unwrap();
         ws.views[1].analyze().unwrap();
@@ -1035,3 +1445,5 @@ mod tests {
         assert_eq!(ws.views[2].calibration(), Ok(Some(0.1)));
     }
 }
+
+mod batch;

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+- Add multi-file analysis, per-field calibration, manual crop review, pooled sample groups and progress controls.
+- Add reversible exclusion, merge, split, redraw and missing-particle tools with recalculated statistics.
+- Export per-field and group data, shared-bin histograms, 3600 px PNG and vector SVG comparisons.
+- Refresh the Windows workspace and add local batch regression tests.
+
 ## 0.3.0
 
 - Add native 8-bit particle segmentation with hysteresis, small-hole filling, local watershed and filtering. Keep fully rectangular components intact before filtering.

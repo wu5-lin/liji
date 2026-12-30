@@ -48,6 +48,7 @@ pub struct Report {
 }
 pub struct Analysis {
     pub report: Report,
+    pub gray: Vec<u8>,
     pub labels: Vec<u32>,
     pub overlay: Vec<u8>,
 }
@@ -267,6 +268,17 @@ pub fn analyze(
     }
     let (binary, threshold) = binary(&gray, f.w, s)?;
     let (labels, total) = segment(binary, f.w, s.split);
+    Ok(measure(f, gray, labels, scale, s, threshold, total))
+}
+pub fn measure(
+    f: &Frame,
+    gray: Vec<u8>,
+    labels: Vec<u32>,
+    scale: f64,
+    s: Settings,
+    threshold: i32,
+    total: usize,
+) -> Analysis {
     let mut sums = vec![
         Moments {
             xmin: f.w,
@@ -298,6 +310,9 @@ pub fn analyze(
     let mut particles = vec![];
     let mut histogram = [0; 10];
     for (id, a) in sums.iter().enumerate().skip(1) {
+        if a.n == 0 {
+            continue;
+        }
         let n = a.n as f64;
         let d = 2. * (n / PI).sqrt() * scale;
         if d < s.min_um || d > s.max_um || (s.drop_border && a.border) || a.is_bar() {
@@ -329,7 +344,7 @@ pub fn analyze(
         settings: s,
         threshold,
         scale,
-        total,
+        total: sums.iter().filter(|a| a.n > 0).count(),
         particles,
         mean_um,
         d10_d50_d90_um,
@@ -349,11 +364,12 @@ pub fn analyze(
             *pixel = [28, 238, 177];
         }
     }
-    Ok(Analysis {
+    Analysis {
         report,
         labels,
         overlay,
-    })
+        gray,
+    }
 }
 
 impl Report {
