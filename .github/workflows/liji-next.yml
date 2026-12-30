@@ -14,9 +14,13 @@ permissions:
   contents: read
 
 jobs:
-  windows:
-    runs-on: windows-latest
-    timeout-minutes: 30
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025, macos-15, macos-15-intel, ubuntu-22.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: rust
@@ -26,7 +30,26 @@ jobs:
           persist-credentials: false
       - name: Check workspace formatting
         run: cargo fmt --all --check
-      - name: Run workspace tests with generated fixtures
-        run: cargo test --workspace --locked
-      - name: Build the Windows desktop app
-        run: cargo build --locked -p liji-ui
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libgl1-mesa-dev
+      - name: Test and package Windows
+        if: runner.os == 'Windows'
+        run: |
+          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (-not (Test-Path $nsis)) { choco install nsis -y --no-progress }
+          python package.py $nsis
+      - name: Test and package macOS or Linux
+        if: runner.os != 'Windows'
+        run: python3 package.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Liji-Next-${{ matrix.runner }}
+          if-no-files-found: error
+          path: |
+            dist/liji-next/v*/*.zip
+            dist/liji-next/v*/*.tar.gz
+            dist/liji-next/v*/*Setup.exe
+            dist/liji-next/v*/SHA256SUMS.txt

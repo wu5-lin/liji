@@ -91,14 +91,9 @@ impl Export for Summary {
         }
         std::fs::write(folder.join("summary.csv"), csv)?;
         std::fs::write(folder.join("distribution.csv"), bins)?;
-        let fonts =
-            std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap_or_default()).join("Fonts");
-        let path = ["msyh.ttc", "simhei.ttf", "segoeui.ttf"]
-            .into_iter()
-            .map(|n| fonts.join(n))
-            .find(|p| p.exists())
-            .ok_or_else(|| io::Error::other("未找到绘图字体"))?;
-        let font = FontArc::try_from_vec(std::fs::read(path)?).map_err(io::Error::other)?;
+        let font = font_bytes()
+            .find_map(|v| FontArc::try_from_vec(v).ok())
+            .ok_or_else(|| io::Error::other("请安装 Noto Sans CJK 字体"))?;
         for (page, groups) in self.groups.chunks(6).enumerate() {
             let height = 540 + groups.len() as u32 * 410;
             let mut p = Plot {
@@ -168,4 +163,26 @@ impl Export for Summary {
         }
         Ok(())
     }
+}
+
+mod paper;
+pub use paper::report;
+pub fn font_bytes() -> impl Iterator<Item = Vec<u8>> {
+    let fonts =
+        std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap_or_default()).join("Fonts");
+    [
+        fonts.join("msyh.ttc"),
+        fonts.join("simhei.ttf"),
+        "/System/Library/Fonts/PingFang.ttc".into(),
+        "/System/Library/Fonts/STHeiti Medium.ttc".into(),
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc".into(),
+        "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc".into(),
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc".into(),
+        fonts.join("segoeui.ttf"),
+        "/System/Library/Fonts/Helvetica.ttc".into(),
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into(),
+    ]
+    .into_iter()
+    .filter(|p| p.is_absolute())
+    .filter_map(|p| std::fs::read(p).ok())
 }

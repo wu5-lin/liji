@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+sha2 = "0.10"
 liji-core.workspace = true
 liji-measure.workspace = true
 liji-particle.workspace = true

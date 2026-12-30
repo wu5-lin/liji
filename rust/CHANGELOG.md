@@ -1,5 +1,12 @@
 # Liji Next
 
+## 0.6.0
+
+- Import the saved Python liji/1 revision with verified source pixels, panel calibration, measurements, groups and reproducible edits. Preserve original files and the v0.5.0 project format.
+- Segment unsigned 16-bit grayscale directly, use double precision when mapping clicks to image coordinates and run batch segmentation in bounded background workers.
+- Add a calibration status bar, color-coded comparison plots and offline printable HTML reports with links to source tables and vector charts.
+- Package Windows x64 separately from v0.5.0 and add native macOS and Linux builds for x64 and arm64.
+
 ## 0.5.0
 
 - Establish seven independent Cargo workspace crates based on Rust Lab 0.4.0. Keep the Python application and all lab sources in their original locations.

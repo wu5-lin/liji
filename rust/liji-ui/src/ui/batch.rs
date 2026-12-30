@@ -20,8 +20,8 @@ impl Workspace {
             if v.calibration().ok().flatten().is_none() {
                 return Err(format!("{} 尚未标定", v.title()));
             }
-            if v.frame.as_ref().is_none_or(|f| f.bits != 8) {
-                return Err(format!("{} 需要 8 位图像", v.title()));
+            if v.frame.as_ref().is_none_or(|f| !matches!(f.bits, 8 | 16)) {
+                return Err(format!("{} 需要 8 或 16 位图像", v.title()));
             }
             if !v.picks.is_empty() {
                 return Err(format!("{} 尚有未完成修正", v.title()));
@@ -87,11 +87,12 @@ impl Workspace {
                 + 1;
             manifest.push(serde_json::json!({"csv":name,"group_id":format!("G{gid}"),"group":v.group.trim(),
                 "file":v.file.as_ref().and_then(|p|p.file_name()).map(|s|s.to_string_lossy()),
-                "panel":v.index,"bounds":v.bounds,"um_per_px":r.scale,"bar_um":v.applied,
+                "bits":v.frame.as_ref().unwrap().bits,"panel":v.index,"bounds":v.bounds,"um_per_px":r.scale,"bar_um":v.applied,
                 "legacy":v.legacy,"mask_annotations":v.grain_mask,"settings":r.settings,
                 "threshold":r.threshold,"edits":v.changes,"count":r.particles.len(),"mean_um":r.mean_um,"quantiles":r.d10_d50_d90_um}));
         }
         summary.save(&dir)?;
+        liji_export::report(&dir, &summary, &manifest)?;
         fs::write(
             dir.join("fields.json"),
             serde_json::to_vec_pretty(&serde_json::json!({
@@ -122,20 +123,27 @@ impl Workspace {
                         ui.colored_label(TEAL, RichText::new(label).strong());
                     });
             }
-        });
-        ui.label("勾选视野，填写相同组名即可合并统计。每个视野使用自己的标定和标注屏蔽设置。");
-        ui.horizontal(|ui| {
+            if self.status.is_empty() {
+                ui.label("同名视野按颗粒合并统计。");
+            }
             if busy && ui.button("停止剩余任务").clicked() {
                 self.queue.clear();
-                self.status = "已停止，保留已完成结果".into();
+                self.stopped = true;
+                self.status = "已取消排队，正在完成运行中的视野".into();
             }
-            ui.colored_label(TEAL, &self.status);
+            if !self.status.is_empty() {
+                ui.colored_label(TEAL, &self.status);
+            }
         });
         if self.views[0].file.is_none() {
             ui.label("点击上方“添加图像”或拖入多个文件。");
             return;
         }
-        ui.add_enabled_ui(!busy, |ui| self.batch_body(ui));
+        if busy {
+            ui.spinner();
+        } else {
+            self.batch_body(ui);
+        }
     }
     fn batch_body(&mut self, ui: &mut egui::Ui) {
         let width = (ui.ctx().screen_rect().width() - 84.).max(790.);
@@ -267,7 +275,7 @@ impl Workspace {
                         }
                     }
                     ui.label(format!("已选 {} 个视野", self.selected().count()));
-                    if ui.button("导出高清图表与数据").clicked() {
+                    if ui.button("导出报告、图表与数据").clicked() {
                         if let Err(e) = self.validate(true) {
                             self.status = e;
                         } else if let Some(dir) = rfd::FileDialog::new().pick_folder() {
@@ -323,8 +331,15 @@ impl Workspace {
                 ui.strong(format!("0 – {:.3} µm", summary.upper_um));
                 ui.strong("频率分布 / 10 组");
                 ui.end_row();
-                for g in &summary.groups {
-                    ui.strong(&g.name);
+                for (index, g) in summary.groups.iter().enumerate() {
+                    let palette = [
+                        TEAL,
+                        Color32::from_rgb(50, 98, 182),
+                        Color32::from_rgb(125, 78, 171),
+                        Color32::from_rgb(174, 85, 25),
+                    ];
+                    let accent = palette[index % palette.len()];
+                    ui.colored_label(accent, RichText::new(&g.name).strong());
                     ui.label(g.fields.to_string());
                     ui.label(g.count.to_string());
                     if let (Some(m), Some([l, d, h])) = (g.mean, g.quantiles) {
@@ -341,7 +356,7 @@ impl Workspace {
                         );
                         ui.painter().line_segment(
                             [Pos2::new(x(l), y), Pos2::new(x(h), y)],
-                            Stroke::new(8_f32, TEAL),
+                            Stroke::new(8_f32, accent),
                         );
                         ui.painter().line_segment(
                             [Pos2::new(x(d), y - 10.), Pos2::new(x(d), y + 10.)],
@@ -357,8 +372,8 @@ impl Workspace {
                                     Pos2::new(x, bars.bottom() - h),
                                     Vec2::new(12., h),
                                 ),
-                                1.,
-                                TEAL,
+                                2.,
+                                accent,
                             );
                         }
                         if let Some(p) = resp.hover_pos() {

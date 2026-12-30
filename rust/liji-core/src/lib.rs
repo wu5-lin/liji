@@ -1,5 +1,6 @@
 pub mod panels;
 use std::path::Path;
+#[derive(Clone)]
 pub struct Frame {
     pub w: usize,
     pub h: usize,

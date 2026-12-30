@@ -384,7 +384,8 @@ impl Lab {
                 ui.label("µm");
             });
             ui.horizontal(|ui| {
-                ui.label("阈值偏移");
+                ui.label("阈值偏移")
+                    .on_hover_text("按原始位深的灰度单位调整");
                 ui.add(egui::DragValue::new(&mut s.offset).range(-255..=255));
                 ui.checkbox(&mut s.dark, "暗色颗粒");
             });
@@ -485,7 +486,7 @@ impl Lab {
     fn controls(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing = Vec2::new(7., 9.);
         ui.add_enabled_ui(self.changes.is_empty(), |ui| {
-            ui.heading("比例尺标定");
+            ui.heading(RichText::new("01    比例尺标定").color(TEAL));
             if let Some(b) = self.bar {
                 ui.horizontal(|ui| {
                     ui.colored_label(TEAL, format!("{:.6} px", b.edge(self.legacy).width_px));
@@ -735,7 +736,7 @@ impl Lab {
             ui.vertical_centered(|ui| {
                 ui.add_space(ui.available_height() * 0.34);
                 ui.label(
-                    RichText::new("L I J I   /   M I C R O S C O P Y")
+                    RichText::new("M I C R O S C O P Y     /     工作区")
                         .color(TEAL)
                         .strong(),
                 );
@@ -743,7 +744,7 @@ impl Lab {
                 ui.heading(RichText::new("拖入一张或多张显微图像").color(INK).size(25.));
                 ui.add_space(8.);
                 ui.label("单图测量与轮廓修正    ·    多视野分析与分组对比");
-                ui.small("PNG、TIFF、BMP、JPEG    /    仅在本机处理");
+                ui.small("PNG、TIFF、BMP、JPEG     ·     支持 .lijn 和 Python .liji 项目");
             });
             return;
         };
@@ -860,8 +861,10 @@ impl Lab {
                 }
             } else if response.clicked() {
                 if let Some(pt) = response.interact_pointer_pos() {
-                    let frac = (pt - rect.min) / draw;
-                    clicked = Some([frac.x as f64 * f.w as f64, frac.y as f64 * f.h as f64]);
+                    clicked = Some([
+                        (pt.x as f64 - rect.min.x as f64) * f.w as f64 / draw.x as f64,
+                        (pt.y as f64 - rect.min.y as f64) * f.h as f64 / draw.y as f64,
+                    ]);
                 }
             }
         });
@@ -888,6 +891,8 @@ impl Lab {
 }
 #[derive(Default)]
 struct Workspace {
+    workers: Vec<worker::Job>,
+    stopped: bool,
     project: Option<PathBuf>,
     pending_open: Option<PathBuf>,
     ask_close: bool,
@@ -906,7 +911,7 @@ impl Workspace {
     fn open(&mut self, path: PathBuf) {
         if path
             .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("lijn"))
+            .is_some_and(|e| e.eq_ignore_ascii_case("lijn") || e.eq_ignore_ascii_case("liji"))
         {
             self.request_open(path);
             return;
@@ -1044,23 +1049,12 @@ impl Workspace {
 }
 impl eframe::App for Workspace {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        if let Some(idx) = self.queue.pop_front() {
-            let v = &mut self.views[idx];
-            if v.changes.is_empty() {
-                if let Err(e) = v.measure_grains() {
-                    self.failures.push(format!("视野 {} · {e}", idx + 1));
-                } else {
-                    v.grain_view = true;
-                }
-            }
-            self.status = if self.queue.is_empty() {
-                "批处理结束，请核对入选数量和分组".into()
-            } else {
-                format!("正在分析 · 剩余 {} 个视野", self.queue.len())
-            };
-            ctx.request_repaint();
+        self.pump();
+        let busy = self.busy();
+        if busy {
+            ctx.request_repaint_after(std::time::Duration::from_millis(35));
         }
-        let busy = !self.queue.is_empty();
+
         if !busy {
             if let Some(dir) = &self.comparison_test {
                 self.preview_ticks += 1;
@@ -1119,23 +1113,59 @@ impl eframe::App for Workspace {
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.queue.clear();
+            self.stopped = busy;
             self.pending_open = None;
             self.ask_close = true;
         }
         if !busy {
             self.project_prompt(ctx);
         }
-        egui::TopBottomPanel::top("nav")
-            .frame(egui::Frame::new().inner_margin(15).fill(Color32::WHITE))
+        egui::TopBottomPanel::top("identity")
+            .frame(egui::Frame::new().inner_margin(9).fill(INK))
             .show(ctx, |ui| {
-                ui.horizontal_wrapped(|ui| {
+                ui.horizontal(|ui| {
+                    ui.add_space(6.);
+                    let (tile, _) = ui.allocate_exact_size(Vec2::splat(29.), egui::Sense::hover());
+                    let mint = Color32::from_rgb(99, 227, 205);
+                    let pen = ui.painter();
+                    pen.circle_stroke(tile.center(), 13., Stroke::new(1.6_f32, mint));
+                    for (x, y, r) in [(-4., -3., 4.), (5., -2., 2.5), (1., 6., 3.)] {
+                        pen.circle_filled(tile.center() + Vec2::new(x, y), r, mint);
+                    }
                     ui.label(
-                        RichText::new("Liji Next   /   显微分析")
-                            .color(INK)
+                        RichText::new("Liji Next")
+                            .color(Color32::WHITE)
                             .strong()
                             .size(21.),
                     );
-                    ui.colored_label(TEAL, concat!(env!("CARGO_PKG_VERSION"), "  预览版"));
+                    ui.colored_label(mint, concat!("v", env!("CARGO_PKG_VERSION")));
+                    ui.add_space(12.);
+                    ui.colored_label(
+                        Color32::from_rgb(201, 219, 232),
+                        "显微图像分析    /    本地工作区",
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let v = &self.views[self.active];
+                        if let Some(f) = &v.frame {
+                            ui.colored_label(
+                                mint,
+                                v.calibration()
+                                    .ok()
+                                    .flatten()
+                                    .map_or("未标定".into(), |x| format!("{x:.8} µm/px")),
+                            );
+                            ui.colored_label(
+                                Color32::WHITE,
+                                format!("{} × {}   ·   {} bit", f.w, f.h, f.bits),
+                            );
+                        }
+                    });
+                });
+            });
+        egui::TopBottomPanel::top("nav")
+            .frame(egui::Frame::new().inner_margin(10).fill(Color32::WHITE))
+            .show(ctx, |ui| {
+                ui.horizontal_wrapped(|ui| {
                     if let Some(name) = self.project.as_ref().and_then(|p| p.file_name()) {
                         ui.add_sized(
                             [120., 28.],
@@ -1145,7 +1175,11 @@ impl eframe::App for Workspace {
                     }
                     ui.separator();
                     if ui
-                        .add_enabled(!busy, egui::Button::new("添加图像"))
+                        .add_enabled(
+                            !busy,
+                            egui::Button::new(RichText::new("＋ 添加图像").color(Color32::WHITE))
+                                .fill(TEAL),
+                        )
                         .clicked()
                     {
                         if let Some(paths) = rfd::FileDialog::new()
@@ -1215,7 +1249,7 @@ impl eframe::App for Workspace {
                 .frame(
                     egui::Frame::new()
                         .fill(Color32::from_rgb(239, 244, 248))
-                        .inner_margin(20),
+                        .inner_margin(15),
                 )
                 .show(ctx, |ui| {
                     egui::ScrollArea::both().show(ui, |ui| self.dashboard(ui, busy));
@@ -1400,10 +1434,7 @@ pub fn start(path: Option<PathBuf>) -> eframe::Result<()> {
         Box::new(move |cc| {
             let ctx = &cc.egui_ctx;
             let mut fonts = egui::FontDefinitions::default();
-            if let Ok(buf) = std::fs::read(
-                PathBuf::from(std::env::var_os("WINDIR").unwrap_or_default())
-                    .join("Fonts/msyh.ttc"),
-            ) {
+            if let Some(buf) = liji_export::font_bytes().next() {
                 fonts
                     .font_data
                     .insert("zh".into(), egui::FontData::from_owned(buf).into());
@@ -1417,7 +1448,13 @@ pub fn start(path: Option<PathBuf>) -> eframe::Result<()> {
             ctx.set_theme(egui::Theme::Light);
             ctx.style_mut_of(egui::Theme::Light, |style| {
                 style.spacing.item_spacing = Vec2::new(10., 7.);
-                style.spacing.interact_size.y = 31.;
+                style.spacing.interact_size.y = 32.;
+                style.visuals.faint_bg_color = Color32::from_rgb(241, 246, 250);
+                style.visuals.extreme_bg_color = Color32::from_rgb(246, 249, 252);
+                style.visuals.widgets.inactive.fg_stroke.color = INK;
+                style.visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(6);
+                style.visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(6);
+
                 style.visuals.widgets.noninteractive.fg_stroke.color = INK;
                 style.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(226, 236, 242);
                 style.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(193, 225, 225);
@@ -1436,6 +1473,18 @@ pub fn start(path: Option<PathBuf>) -> eframe::Result<()> {
             };
             if let Some(dir) = smoke {
                 app.closing = true;
+                if dir.join("legacy.flag").exists() {
+                    app.recover(&dir.join("python.liji")).unwrap();
+                    app.closing = true;
+                    app.compare = true;
+                    for (i, v) in app.views.iter().enumerate() {
+                        if v.included && v.grains.is_none() {
+                            app.queue.push_back(i)
+                        }
+                    }
+                    app.comparison_test = Some(dir);
+                    return Ok(Box::new(app));
+                }
                 if dir.join("restore.flag").exists() {
                     app.recover(&dir.join("analysis.lijn")).unwrap();
                     app.closing = true;
@@ -1514,4 +1563,6 @@ mod tests {
 }
 
 mod batch;
+mod legacy;
 mod session;
+mod worker;

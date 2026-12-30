@@ -123,7 +123,14 @@ impl Lab {
 }
 impl Workspace {
     pub(super) fn save_project(&self, path: &Path) -> Result<(), String> {
-        if !self.queue.is_empty() {
+        let (doc, frames) = self.document()?;
+        store::save(path, &doc, &frames)
+    }
+    pub(super) fn validate_import(&self) -> Result<(), String> {
+        self.document()?.0.validate()
+    }
+    fn document(&self) -> Result<(Document, Vec<&Frame>), String> {
+        if self.busy() {
             return Err("请先结束批处理".into());
         }
         let mut frames = vec![];
@@ -149,18 +156,24 @@ impl Workspace {
                 .fields
                 .push(v.snapshot()?);
         }
-        store::save(
-            path,
-            &Document {
+        Ok((
+            Document {
                 version: env!("CARGO_PKG_VERSION").into(),
                 active: self.active,
                 compare: self.compare,
                 sources,
             },
-            &frames,
-        )
+            frames,
+        ))
     }
     pub(super) fn recover(&mut self, path: &Path) -> Result<(), String> {
+        if path
+            .extension()
+            .is_some_and(|x| x.eq_ignore_ascii_case("liji"))
+        {
+            *self = legacy::import(path)?;
+            return Ok(());
+        }
         let (doc, frames) = store::load(path)?;
         let mut views = vec![];
         for (i, (src, frame)) in doc.sources.into_iter().zip(frames).enumerate() {
@@ -192,8 +205,8 @@ impl Workspace {
             if !selected(i, v) {
                 continue;
             }
-            if v.frame.as_ref().is_none_or(|f| f.bits != 8) {
-                return Err("模板需要已打开的 8 位图像".into());
+            if v.frame.as_ref().is_none_or(|f| !matches!(f.bits, 8 | 16)) {
+                return Err("模板需要已打开的 8 或 16 位图像".into());
             }
             if !v.changes.is_empty() || !v.picks.is_empty() || !v.pending.is_empty() {
                 return Err("选中视野有手动修正或待处理取点，未应用模板".into());
@@ -263,7 +276,7 @@ impl Workspace {
     pub(super) fn project_controls(&mut self, ui: &mut egui::Ui) {
         if ui.button("打开项目").clicked() {
             if let Some(path) = rfd::FileDialog::new()
-                .add_filter("Liji Next 项目", &["lijn"])
+                .add_filter("Liji 项目 · Next / Python", &["lijn", "liji"])
                 .pick_file()
             {
                 self.request_open(path);

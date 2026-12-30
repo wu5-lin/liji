@@ -48,21 +48,21 @@ pub struct Report {
 }
 pub struct Analysis {
     pub report: Report,
-    pub gray: Vec<u8>,
+    pub gray: Vec<u16>,
     pub labels: Vec<u32>,
     pub overlay: Vec<u8>,
 }
 
-fn blur(image: &[u8], w: usize) -> Vec<u8> {
+fn blur(image: &[u16], w: usize) -> Vec<u16> {
     let h = image.len() / w;
-    let mut tmp = vec![0u16; image.len()];
-    let mut out = vec![0u8; image.len()];
+    let mut tmp = vec![0u32; image.len()];
+    let mut out = vec![0u16; image.len()];
     let taps: Vec<[usize; 5]> = (0..w)
         .map(|x| std::array::from_fn(|i| reflect(x as isize + i as isize - 2, w)))
         .collect();
     for (input, row) in image.chunks_exact(w).zip(tmp.chunks_exact_mut(w)) {
         for (out, &[a, b, c, d, e]) in row.iter_mut().zip(&taps) {
-            let p = |i: usize| input[i] as u16;
+            let p = |i: usize| input[i] as u32;
             *out = p(a) + 4 * p(b) + 6 * p(c) + 4 * p(d) + p(e);
         }
     }
@@ -70,7 +70,7 @@ fn blur(image: &[u8], w: usize) -> Vec<u8> {
         let [a, b, c, d, e] = std::array::from_fn(|i| reflect(y as isize + i as isize - 2, h));
         for x in 0..w {
             let p = |i: usize| tmp[i * w + x];
-            out[y * w + x] = ((p(a) + 4 * p(b) + 6 * p(c) + 4 * p(d) + p(e) + 128) >> 8) as u8;
+            out[y * w + x] = ((p(a) + 4 * p(b) + 6 * p(c) + 4 * p(d) + p(e) + 128) >> 8) as u16;
         }
     }
     out
@@ -111,9 +111,10 @@ fn visit(image: &mut [u8], w: usize, value: u8, diagonal: bool, mut handle: impl
 fn edge(i: usize, w: usize, n: usize) -> bool {
     i < w || i >= n - w || i.is_multiple_of(w) || i % w == w - 1
 }
-fn binary(gray: &[u8], w: usize, s: Settings) -> Result<(Vec<u8>, i32), &'static str> {
+fn binary(gray: &[u16], w: usize, s: Settings, bits: u8) -> Result<(Vec<u8>, i32), &'static str> {
     let img = blur(gray, w);
-    let mut hist = [0; 256];
+    let mut hist = vec![0; 1usize << bits];
+    let unit = if bits == 16 { 257.0 } else { 1.0 };
     for &v in &img {
         hist[v as usize] += 1;
     }
@@ -134,8 +135,8 @@ fn binary(gray: &[u8], w: usize, s: Settings) -> Result<(Vec<u8>, i32), &'static
         .iter()
         .map(|&v| (((v as i32 - t) as f64) * sign > 0.) as u8)
         .collect();
-    if diff >= 15. {
-        let low = (t as f64 - sign * (0.3 * diff).min(20.)).clamp(1., 254.);
+    if diff >= 15. * unit {
+        let low = (t as f64 - sign * (0.3 * diff).min(20. * unit)).clamp(1., 255. * unit - 1.);
         let mut weak: Vec<u8> = img
             .iter()
             .map(|&v| (((v as f64 - low) * sign) > 0.) as u8)
@@ -230,8 +231,8 @@ pub fn analyze(
     scale: f64,
     s: Settings,
 ) -> Result<Analysis, &'static str> {
-    if f.bits != 8 {
-        return Err("颗粒分割仅支持 8 位图像，16 位请使用 ROI 测量");
+    if !matches!(f.bits, 8 | 16) {
+        return Err("仅支持 8 或 16 位图像");
     }
     if !(scale > 0.
         && (scale * scale * f.gray.len() as f64).is_finite()
@@ -243,7 +244,7 @@ pub fn analyze(
     {
         return Err("请检查标定和粒径范围");
     }
-    let mut gray: Vec<u8> = f.gray.iter().map(|&v| v as u8).collect();
+    let mut gray: Vec<u16> = f.gray.clone();
     if let Some(blocked) = mask {
         if blocked.len() != gray.len() {
             return Err("标注掩膜尺寸错误");
@@ -259,20 +260,20 @@ pub fn analyze(
         if n == 0 {
             return Err("排除后没有有效像素");
         }
-        let mean = (sum as f64 / n as f64).round_ties_even() as u8;
+        let mean = (sum as f64 / n as f64).round_ties_even() as u16;
         for (v, &b) in gray.iter_mut().zip(blocked) {
             if b != 0 {
                 *v = mean;
             }
         }
     }
-    let (binary, threshold) = binary(&gray, f.w, s)?;
+    let (binary, threshold) = binary(&gray, f.w, s, f.bits)?;
     let (labels, total) = segment(binary, f.w, s.split);
     Ok(measure(f, gray, labels, scale, s, threshold, total))
 }
 pub fn measure(
     f: &Frame,
-    gray: Vec<u8>,
+    gray: Vec<u16>,
     labels: Vec<u32>,
     scale: f64,
     s: Settings,
@@ -299,7 +300,7 @@ pub fn measure(
         a.xx += (x * x) as f64;
         a.yy += (y * y) as f64;
         a.xy += (x * y) as f64;
-        a.light += gray[i] as f64;
+        a.light += gray[i] as f64 / if f.bits == 16 { 257. } else { 1. };
         a.xmin = a.xmin.min(x);
         a.xmax = a.xmax.max(x);
         a.ymin = a.ymin.min(y);
@@ -448,7 +449,13 @@ mod tests {
         assert!(analyze(&f, None, f64::NAN, s).is_err());
         assert!(analyze(&f, Some(&[0]), 0.1, s).is_err());
         f.bits = 16;
-        assert!(analyze(&f, None, 0.1, s).is_err());
+        // Both levels share one high byte. An 8-bit conversion would erase the particle.
+        for x in &mut f.gray {
+            *x += 32768;
+        }
+        let native = analyze(&f, None, 0.1, s).unwrap();
+        assert!(native.report.threshold > 32768);
+        assert_eq!(native.report.particles.len(), 1);
     }
     #[test]
     fn holes_and_image_edges() {
@@ -462,7 +469,7 @@ mod tests {
         for y in 40..70 {
             gray[y * 100 + 40..y * 100 + 30 + 40].fill(20);
         }
-        let (mask, _) = binary(&gray, 100, Settings::default()).unwrap();
+        let (mask, _) = binary(&gray, 100, Settings::default(), 8).unwrap();
         assert_eq!(mask[2222], 1);
         assert_eq!(mask[5050], 0);
         assert_eq!(mask[0], 0);

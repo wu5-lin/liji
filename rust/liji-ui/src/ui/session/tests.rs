@@ -255,3 +255,66 @@ fn replay_and_undo_shapes() {
     }
     assert!(other.views[0].grains.as_ref().unwrap().labels == initial);
 }
+
+#[test]
+fn parallel_fields_preserve_order_and_native_values() {
+    let mut w = basic(8);
+    w.views.extend(basic(16).views);
+    w.views[0].file = Some("a.png".into());
+    w.views[1].file = Some("b.png".into());
+    let mut expected = Vec::new();
+    for v in &mut w.views {
+        v.measure_grains().unwrap();
+        expected.push(v.grains.take().unwrap().labels);
+    }
+    w.queue.extend([1, 0]);
+    w.pump();
+    assert!(w.busy());
+    assert!(w.validate_import().is_err());
+    while w.busy() {
+        w.pump();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    for (v, e) in w.views.iter().zip(expected) {
+        assert_eq!(v.grains.as_ref().unwrap().labels, e);
+    }
+    let dir = Scratch::new();
+    let path = dir.0.join("dual.lijn");
+    w.save_project(&path).unwrap();
+    w.recover(&path).unwrap();
+    assert_eq!(w.views[1].frame.as_ref().unwrap().bits, 16);
+}
+#[test]
+fn mismatched_python_image_does_not_replace_workspace() {
+    let dir = Scratch::new();
+    let mut w = basic(8);
+    let f = w.views[0].frame.as_ref().unwrap();
+    image::save_buffer(
+        dir.0.join("input.png"),
+        &f.rgb,
+        120,
+        80,
+        image::ColorType::Rgb8,
+    )
+    .unwrap();
+    let path = dir.0.join("python.liji");
+    let mut doc = serde_json::json!({"format":"liji/1","source":"input.png","folder":false,
+ "images":[{"file":"input.png","panel":null,"bounds":[],"bar":null,"shape":[80,120,3],"dtype":"uint8","sha256":"mismatch"}],
+ "saved":{"index":0,"mode":"roi","scale":"1 nm","images":{},"min_d":0.5,"max_d":20,"offset":0,"ws":true,"invert":false,"border":true,"adaptive":false,"sensitivity":false,"auto":true,"dark":false,"panel_mask":false,"lines":2,"spacing":4}});
+    fs::write(&path, doc.to_string()).unwrap();
+    assert!(w.recover(&path).unwrap_err().contains("像素"));
+    assert!(w.views[0].result.is_some());
+    use sha2::{Digest, Sha256};
+    doc["images"][0]["sha256"] = format!(
+        "{:x}",
+        Sha256::digest(&w.views[0].frame.as_ref().unwrap().rgb)
+    )
+    .into();
+    fs::write(&path, doc.to_string()).unwrap();
+    w.recover(&path).unwrap();
+    assert_eq!(w.views[0].scale, "0.001");
+    assert!(w.project.is_none());
+    doc["source"] = "../input.png".into();
+    fs::write(&path, doc.to_string()).unwrap();
+    assert!(w.recover(&path).is_err());
+}
