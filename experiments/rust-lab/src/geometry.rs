@@ -1,0 +1,226 @@
+use crate::roi::Frame;
+use serde::{Deserialize, Serialize};
+use std::f64::consts::PI;
+pub type Point = [f64; 2];
+type Result<T> = std::result::Result<T, &'static str>;
+fn sub(a: Point, b: Point) -> Point {
+    [a[0] - b[0], a[1] - b[1]]
+}
+fn cross(a: Point, b: Point, c: Point) -> f64 {
+    let [x, y] = sub(b, a);
+    let [u, v] = sub(c, a);
+    x * v - y * u
+}
+fn dot(a: Point, b: Point) -> f64 {
+    a[0] * b[0] + a[1] * b[1]
+}
+fn distance(a: Point, b: Point) -> f64 {
+    let [x, y] = sub(a, b);
+    x.hypot(y)
+}
+fn intersects(a: Point, b: Point, c: Point, d: Point) -> bool {
+    for k in 0..2 {
+        if a[k].min(b[k]).max(c[k].min(d[k])) > a[k].max(b[k]).min(c[k].max(d[k])) {
+            return false;
+        }
+    }
+    cross(a, b, c) * cross(a, b, d) <= 0. && cross(c, d, a) * cross(c, d, b) <= 0.
+}
+pub fn measure(kind: &str, p: &[Point], scale: Option<f64>) -> Result<f64> {
+    let n = p.len();
+    if n > 4096
+        || p.iter()
+            .enumerate()
+            .any(|(i, q)| !q.iter().all(|v| v.is_finite()) || p[..i].contains(q))
+    {
+        return Err("invalid points");
+    }
+    let s = scale.unwrap_or(1.);
+    if !s.is_finite() || s <= 0. {
+        return Err("scale");
+    }
+    let value = match (kind, p) {
+        ("length", [a, b]) => distance(*a, *b) * s,
+        ("angle", [a, b, c]) => {
+            cross(*b, *a, *c).abs().atan2(dot(sub(*a, *b), sub(*c, *b))) * (180. / PI)
+        }
+        ("area", _) if n >= 3 => {
+            let mut sum: f64 = 0.;
+            let mut correction = 0.;
+            for i in 0..n {
+                let (prev, a, b) = (p[(i + n - 1) % n], p[i], p[(i + 1) % n]);
+                if cross(prev, a, b) == 0. && dot(sub(prev, a), sub(b, a)) > 0. {
+                    return Err("overlap");
+                }
+                for j in i + 2..n {
+                    if !(i == 0 && j == n - 1) && intersects(a, b, p[j], p[(j + 1) % n]) {
+                        return Err("crossing");
+                    }
+                }
+                let v = cross(p[0], a, b);
+                let t = sum + v;
+                correction += if sum.abs() >= v.abs() {
+                    (sum - t) + v
+                } else {
+                    (v - t) + sum
+                };
+                sum = t;
+            }
+            (sum + correction).abs() / 2. * s * s
+        }
+        _ => return Err("point count"),
+    };
+    if !value.is_finite() || (kind != "angle" && value <= 0.) {
+        return Err("out of range");
+    }
+    Ok(value)
+}
+#[derive(Deserialize, Serialize)]
+pub struct Query {
+    pub kind: String,
+    pub points: Vec<Point>,
+    #[serde(default)]
+    pub count: usize,
+    #[serde(default)]
+    pub spacing: f64,
+}
+#[derive(Serialize, Debug)]
+pub struct Reading {
+    pub value: f64,
+    pub sections: Vec<Option<[Point; 2]>>,
+    pub sd: Option<f64>,
+}
+fn median(x: &[f64]) -> f64 {
+    let mut vals = x.to_vec();
+    vals.sort_by(f64::total_cmp);
+    (vals[(vals.len() - 1) / 2] + vals[vals.len() / 2]) / 2.
+}
+fn deviation(x: &[f64], ddof: usize) -> f64 {
+    let mean = x.iter().sum::<f64>() / x.len() as f64;
+    (x.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / (x.len() - ddof) as f64).sqrt()
+}
+fn crossing(x: &[f64], cut: f64) -> Result<f64> {
+    let bright = x[x.len() - 1] > cut;
+    let inside = |v: &f64| if bright { *v > cut } else { *v < cut };
+    let k = x.iter().position(inside).ok_or("ambiguous")?;
+    if k == 0 || !x[k..].iter().all(inside) || (k > 1 && x[k - 1] == cut && x[k - 2] == cut) {
+        return Err("ambiguous");
+    }
+    Ok((k - 1) as f64 + (cut - x[k - 1]) / (x[k] - x[k - 1]))
+}
+fn section(f: &Frame, a: Point, b: Point, polarity: f64) -> Result<([Point; 2], f64)> {
+    for [x, y] in [a, b] {
+        if !(x >= 0.5 && x <= f.w as f64 - 0.5 && y >= 0.5 && y <= f.h as f64 - 0.5) {
+            return Err("outside");
+        }
+    }
+    let len = distance(a, b);
+    if len <= 0. {
+        return Err("short");
+    }
+    let half = (len * 2.).ceil() as usize;
+    let n = 2 * half;
+    let nf = n as f64;
+    let [dx, dy] = sub(b, a);
+    let mut signal: Vec<f64> = (0..=n)
+        .map(|i| {
+            let [x, y] = if i == n {
+                b
+            } else {
+                [a[0] + i as f64 * (dx / nf), a[1] + i as f64 * (dy / nf)]
+            };
+            let x = x - 0.5;
+            let y = y - 0.5;
+            let j = y as usize;
+            let k = x as usize;
+            let r = (k + 1).min(f.w - 1);
+            let fx = x - k as f64;
+            let fy = y - j as f64;
+            let row =
+                |t: usize| (1. - fx) * f.gray[t * f.w + k] as f64 + fx * f.gray[t * f.w + r] as f64;
+            (1. - fy) * row(j) + fy * row((j + 1).min(f.h - 1))
+        })
+        .collect();
+    let m = (2. * nf / len) as usize + 1;
+    let r = (0.5 * nf / len) as usize;
+    let left = &signal[..m];
+    let right = &signal[n + 1 - m..];
+    let (l, c, u) = (
+        median(left),
+        median(&signal[half - r..=half + r]),
+        median(right),
+    );
+    if (c - l) * (c - u) <= 0. {
+        return Err("no_band");
+    }
+    if (c - l) * polarity < 0. {
+        return Err("polarity");
+    }
+    for (window, bg) in [(left, l), (right, u)] {
+        if (c - bg).abs() < 4_f64.max(4. * deviation(window, 0)) {
+            return Err("contrast");
+        }
+        if (signal[half] - (c + bg) / 2.) * (c - bg) <= 0. {
+            return Err("ambiguous");
+        }
+    }
+    let start = crossing(&signal[..=half], (l + c) / 2.)?;
+    signal[half..].reverse();
+    let end = crossing(&signal[half..], (u + c) / 2.)?;
+    if start.min(end) * len / nf <= 2. || (nf - start - end) * len / nf < 2. {
+        return Err("unresolved");
+    }
+    let at = |k: f64| [a[0] + dx * k / nf, a[1] + dy * k / nf];
+    Ok(([at(start), at(nf - end)], c - l))
+}
+impl Query {
+    pub fn read(&self, f: &Frame, scale: Option<f64>) -> Result<Reading> {
+        if self.kind != "width" {
+            return Ok(Reading {
+                value: measure(&self.kind, &self.points, scale)?,
+                sections: vec![],
+                sd: None,
+            });
+        }
+        let &[a, b] = self.points.as_slice() else {
+            return Err("point count");
+        };
+        if !matches!(self.count, 1 | 3 | 5 | 7 | 9)
+            || !self.spacing.is_finite()
+            || self.spacing <= 0.
+        {
+            return Err("settings");
+        }
+        let len = distance(a, b);
+        if len < 8. || !len.is_finite() {
+            return Err("short");
+        }
+        let (center, polarity) = section(f, a, b, 0.)?;
+        let half = (self.count / 2) as i32;
+        let mut sections = vec![];
+        let mut widths = vec![];
+        for i in -half..=half {
+            let d = i as f64 * self.spacing;
+            let shift = |[x, y]: Point| [x + (a[1] - b[1]) / len * d, y + (b[0] - a[0]) / len * d];
+            let edges = if i == 0 {
+                Some(center)
+            } else {
+                section(f, shift(a), shift(b), polarity).ok().map(|x| x.0)
+            };
+            if let Some([p, q]) = edges {
+                widths.push(distance(p, q))
+            }
+            sections.push(edges);
+        }
+        let s = scale.unwrap_or(1.);
+        let value = widths.iter().sum::<f64>() / widths.len() as f64 * s;
+        if !(value > 0. && value.is_finite()) {
+            return Err("scale");
+        }
+        Ok(Reading {
+            value,
+            sections,
+            sd: (widths.len() > 1).then(|| deviation(&widths, 1) * s),
+        })
+    }
+}

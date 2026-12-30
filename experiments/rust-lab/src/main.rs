@@ -1,0 +1,19 @@
+#![cfg_attr(not(test), windows_subsystem = "windows")]
+mod bench;
+mod geometry;
+mod roi;
+mod ui;
+
+fn main() -> eframe::Result<()> {
+    let args: Vec<_> = std::env::args_os().collect();
+    if args.get(1).is_some_and(|a| a == "--bench") {
+        if args.len() != 3 || bench::run(std::path::Path::new(&args[2])).is_err() {
+            std::process::exit(2)
+        }
+        return Ok(());
+    }
+    ui::start(args.get(1).map(std::path::PathBuf::from))
+}
+
+#[cfg(test)]
+mod tests;
