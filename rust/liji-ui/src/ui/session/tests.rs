@@ -1,0 +1,257 @@
+use super::*;
+use std::fs;
+struct Scratch(PathBuf);
+impl Scratch {
+    fn new() -> Self {
+        let p = std::env::temp_dir().join(format!(
+            "liji-next-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&p).unwrap();
+        Self(p)
+    }
+}
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        for f in fs::read_dir(&self.0).unwrap().flatten() {
+            let _ = fs::remove_file(f.path());
+        }
+        let _ = fs::remove_dir(&self.0);
+    }
+}
+fn basic(bits: u8) -> Workspace {
+    let mut pixels = vec![0; 120 * 80];
+    for y in 20..60 {
+        pixels[y * 120 + 40..y * 120 + 80].fill(if bits == 16 { 30008 } else { 180 });
+    }
+    let rgb = pixels
+        .iter()
+        .flat_map(|&v| {
+            [if v == 0 {
+                0
+            } else if bits == 16 {
+                255
+            } else {
+                180
+            }; 3]
+        })
+        .collect();
+    let frame = Frame {
+        w: 120,
+        h: 80,
+        bits,
+        gray: pixels,
+        rgb,
+    };
+    let mut v = Lab::view("虚拟目录/测试.png".into(), frame, [0, 80, 0, 120], 0, true);
+    v.scale = "0.12345678901234567".into();
+    v.group = "A 组".into();
+    v.region.points = vec![[10., 10.], [110., 10.], [110., 70.], [10., 70.]];
+    v.region.exclusions = vec![vec![[11., 11.], [18., 11.], [18., 18.], [11., 18.]]];
+    v.analyze().unwrap();
+    v.tool = 6;
+    v.pending = vec![[10., 40.], [110., 40.]];
+    v.finish().unwrap();
+    Workspace {
+        views: vec![v],
+        ..Default::default()
+    }
+}
+#[test]
+fn lossless_images_queries_and_rollback() {
+    let dir = Scratch::new();
+    let file = dir.0.join("测试.lijn");
+    let mut w = basic(16);
+    w.views.extend(basic(8).views);
+    w.active = 1;
+    w.views[1].measure_grains().unwrap();
+    w.save_project(&file).unwrap();
+    let bytes = fs::read(&file).unwrap();
+    assert!(!String::from_utf8_lossy(&bytes).contains("虚拟目录"));
+    let mut recovered = Workspace::default();
+    recovered.recover(&file).unwrap();
+    for (orig, new) in w.views.iter().zip(&recovered.views) {
+        assert_eq!(
+            orig.frame.as_ref().unwrap().gray,
+            new.frame.as_ref().unwrap().gray
+        );
+        assert_eq!(
+            orig.result.as_ref().unwrap().target,
+            new.result.as_ref().unwrap().target
+        );
+        assert_eq!(orig.records[0].1.value, new.records[0].1.value);
+        assert_eq!(orig.calibration(), new.calibration());
+    }
+    assert_eq!(recovered.active, 1);
+    recovered.views[0].pending.push([1., 1.]);
+    assert!(recovered.save_project(&file).is_err());
+    assert_eq!(bytes, fs::read(&file).unwrap());
+    recovered.views[0].pending.clear();
+    recovered.save_project(&file).unwrap();
+    let mut bad = bytes.clone();
+    *bad.last_mut().unwrap() ^= 1;
+    for raw in [&bad[..], &bytes[..100], b"bad".as_slice()] {
+        fs::write(&file, raw).unwrap();
+        assert!(recovered.recover(&file).is_err());
+        assert_eq!(recovered.views.len(), 2);
+    }
+    w.save_project(&file).unwrap();
+    let (mut doc, frames) = store::load(&file).unwrap();
+    doc.sources[0].fields[0].fingerprint ^= 1;
+    store::save(&file, &doc, &frames.iter().collect::<Vec<_>>()).unwrap();
+    assert!(recovered.recover(&file).is_err());
+    assert_eq!(recovered.active, 1);
+}
+#[test]
+fn template_is_parameter_only_and_transactional() {
+    let dir = Scratch::new();
+    let path = dir.0.join("模板.lijit");
+    let mut w = basic(8);
+    w.views.extend(basic(8).views);
+    let s = Settings {
+        offset: -13,
+        split: false,
+        dark: true,
+        ..Default::default()
+    };
+    store::write_template(&path, s).unwrap();
+    let raw = fs::read_to_string(&path).unwrap();
+    let doc: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(doc.as_object().unwrap().len(), 3);
+    assert_eq!(doc["parameters"].as_object().unwrap().len(), 8);
+    let original = w.views[0].scale.clone();
+    w.views[1].picks.push([1., 1.]);
+    assert!(w.apply_template(s, true).is_err());
+    assert!(w.views[0].settings == Settings::default());
+    w.views[1].picks.clear();
+    assert_eq!(
+        w.apply_template(store::read_template(&path).unwrap(), true),
+        Ok(2)
+    );
+    assert_eq!(w.views[0].scale, original);
+    assert_eq!(w.views[0].group, "A 组");
+    assert!(w.views[0].result.is_some());
+    for key in ["adaptive", "sensitivity"] {
+        let mut bad = doc.clone();
+        bad["parameters"][key] = true.into();
+        fs::write(&path, bad.to_string()).unwrap();
+        assert!(store::read_template(&path).is_err());
+    }
+    fs::write(&path, vec![0; 16385]).unwrap();
+    assert!(store::read_template(&path).is_err());
+}
+#[test]
+#[ignore = "requires a local SEM figure with calibrated bars"]
+fn real_session() {
+    let dir = Scratch::new();
+    let file = dir.0.join("real.lijn");
+    let mut w = Workspace {
+        views: vec![Lab::empty()],
+        common: std::env::var("LAB_TEST_UM").unwrap(),
+        ..Default::default()
+    };
+    w.open(std::env::var_os("LAB_TEST_IMAGE").unwrap().into());
+    w.assign_length().unwrap();
+    let mut total = 0;
+    let mut reference = vec![];
+    for v in w.views.iter_mut().filter(|v| v.included) {
+        v.mask = true;
+        v.analyze().unwrap();
+        v.measure_grains().unwrap();
+        v.group = format!("组 {}", v.index.div_ceil(2));
+        v.grain_view = true;
+        v.tool = 3;
+        v.pending = vec![[0., 0.], [v.bounds[3] as f64 - v.bounds[2] as f64, 10.]];
+        v.finish().unwrap();
+        let a = v.grains.as_ref().unwrap();
+        let first = a.report.particles[0].mask_index;
+        let j = a
+            .labels
+            .iter()
+            .position(|&l| l as usize == first + 1)
+            .unwrap();
+        let width = v.frame.as_ref().unwrap().w;
+        total += a.report.particles.len();
+        reference.push((a.labels.clone(), serde_json::to_vec(&a.report).unwrap()));
+        v.mode = Tool::Exclude;
+        v.picks = vec![[(j % width) as f64 + 0.5, (j / width) as f64 + 0.5]];
+        v.correct();
+        assert_eq!(v.changes.len(), 1);
+    }
+    assert!(!reference.is_empty());
+    w.compare = true;
+    w.save_project(&file).unwrap();
+    let mut new = Workspace::default();
+    new.recover(&file).unwrap();
+    assert_eq!(new.active, w.active);
+    assert!(new.compare);
+    let before = w.export_set(&dir.0).unwrap();
+    let after = new.export_set(&dir.0).unwrap();
+    for item in fs::read_dir(before).unwrap() {
+        let f = item.unwrap();
+        assert!(
+            fs::read(f.path()).unwrap() == fs::read(after.join(f.file_name())).unwrap(),
+            "changed export {:?}",
+            f.file_name()
+        );
+    }
+    for (i, (v, b)) in new.views.iter_mut().zip(&w.views).enumerate().skip(1) {
+        assert_eq!(v.fingerprint(), b.fingerprint());
+        assert!(v.result.as_ref().unwrap().target == b.result.as_ref().unwrap().target);
+        assert!(v.grains.as_ref().unwrap().labels == b.grains.as_ref().unwrap().labels);
+        v.undo_grain();
+        let a = v.grains.as_ref().unwrap();
+        assert!(a.labels == reference[i - 1].0);
+        assert!(serde_json::to_vec(&a.report).unwrap() == reference[i - 1].1);
+    }
+    println!(
+        "Verified {} fields, {} original particles, {} bytes",
+        reference.len(),
+        total,
+        fs::metadata(file).unwrap().len()
+    );
+}
+
+#[test]
+fn replay_and_undo_shapes() {
+    let dir = Scratch::new();
+    let path = dir.0.join("shapes.lijn");
+    let mut ws = basic(8);
+    let v = &mut ws.views[0];
+    v.measure_grains().unwrap();
+    let initial = v.grains.as_ref().unwrap().labels.clone();
+    for (tool, pts) in [
+        (Tool::Split, vec![[55., 30.], [60., 5.], [60., 75.]]),
+        (Tool::Merge, vec![[55., 30.], [68., 30.]]),
+        (
+            Tool::Redraw,
+            vec![[55., 30.], [43., 22.], [72., 22.], [72., 48.], [43., 48.]],
+        ),
+        (
+            Tool::Add,
+            vec![[5., 20.], [20., 20.], [20., 40.], [5., 40.]],
+        ),
+    ] {
+        v.mode = tool;
+        v.picks = pts;
+        let n = v.changes.len();
+        v.correct();
+        assert_eq!(v.changes.len(), n + 1, "{}", v.note);
+    }
+    ws.save_project(&path).unwrap();
+    let mut other = Workspace::default();
+    other.recover(&path).unwrap();
+    assert_eq!(other.views[0].changes.len(), 4);
+    assert!(
+        other.views[0].grains.as_ref().unwrap().labels
+            == ws.views[0].grains.as_ref().unwrap().labels
+    );
+    for _ in 0..4 {
+        other.views[0].undo_grain();
+    }
+    assert!(other.views[0].grains.as_ref().unwrap().labels == initial);
+}

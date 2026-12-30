@@ -1,0 +1,4 @@
+/target/
+*.lijn
+*.lijit
+__pycache__/

@@ -1,0 +1,23 @@
+[package]
+name = "liji-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+liji-core.workspace = true
+liji-measure.workspace = true
+liji-particle.workspace = true
+liji-report.workspace = true
+liji-export.workspace = true
+liji-project.workspace = true
+eframe.workspace = true
+rfd.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+image.workspace = true
+
+[[bin]]
+name = "liji-next"
+path = "src/main.rs"

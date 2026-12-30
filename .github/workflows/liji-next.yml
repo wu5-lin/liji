@@ -1,0 +1,32 @@
+name: Liji Next
+on:
+  push:
+    paths:
+      - "rust/**"
+      - ".github/workflows/liji-next.yml"
+  pull_request:
+    paths:
+      - "rust/**"
+      - ".github/workflows/liji-next.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check workspace formatting
+        run: cargo fmt --all --check
+      - name: Run workspace tests with generated fixtures
+        run: cargo test --workspace --locked
+      - name: Build the Windows desktop app
+        run: cargo build --locked -p liji-ui

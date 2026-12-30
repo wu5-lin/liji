@@ -1,0 +1,10 @@
+[package]
+name = "liji-particle"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+liji-measure.workspace = true
+serde.workspace = true

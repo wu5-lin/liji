@@ -1,0 +1,28 @@
+[workspace]
+members = ["liji-core","liji-measure","liji-particle","liji-project","liji-report","liji-export","liji-ui"]
+resolver = "2"
+
+[workspace.package]
+version = "0.5.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+ab_glyph = "0.2"
+eframe = { version = "0.31.1", default-features = false, features = ["default_fonts", "glow"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tiff", "bmp"] }
+rfd = { version = "0.15", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version="1", features=["float_roundtrip"] }
+
+crc32fast = "1"
+liji-core = { path = "liji-core" }
+liji-measure = { path = "liji-measure" }
+liji-particle = { path = "liji-particle" }
+liji-project = { path = "liji-project" }
+liji-report = { path = "liji-report" }
+liji-export = { path = "liji-export" }
+
+[profile.release]
+strip = true
+codegen-units = 8
