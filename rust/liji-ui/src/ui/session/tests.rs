@@ -3,16 +3,17 @@ use std::fs;
 struct Scratch(PathBuf);
 impl Scratch {
     fn new() -> Self {
-        let p = std::env::temp_dir().join(format!(
-            "liji-next-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir(&p).unwrap();
-        Self(p)
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        loop {
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            let p = std::env::temp_dir().join(format!("liji-next-{}-{id}", std::process::id()));
+            match fs::create_dir(&p) {
+                Ok(()) => return Self(p),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("could not create scratch directory: {e}"),
+            }
+        }
     }
 }
 impl Drop for Scratch {
@@ -456,4 +457,16 @@ fn enhanced_replay_and_mask_exclusion() {
         .iter()
         .filter(|v| v.included)
         .all(|v| v.settings.geodesic && v.grains.is_some()));
+}
+
+#[test]
+fn concurrent_scratch_paths_are_distinct() {
+    let dirs: Vec<_> = (0..16)
+        .map(|_| std::thread::spawn(Scratch::new))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|t| t.join().unwrap())
+        .collect();
+    let unique: std::collections::HashSet<_> = dirs.iter().map(|d| &d.0).collect();
+    assert_eq!(unique.len(), dirs.len());
 }
