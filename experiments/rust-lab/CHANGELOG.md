@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- Add native 8-bit particle segmentation with hysteresis, small-hole filling, local watershed and filtering. Keep fully rectangular components intact before filtering.
+- Preview retained outlines and inspect particles by hovering. Export calibrated particle CSV, settings, distribution and measurements in JSON.
+- Add number-weighted quantiles, histogram and local comparison of both calibration modes against Python. Keep ROI coverage independent of segmentation.
+
 ## 0.2.0
 
 - Detect white or dark separators on opening an SEM figure. Switch between the source and individual panels and export unmarked PNG crops.

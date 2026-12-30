@@ -1,0 +1,454 @@
+use crate::{
+    roi::{otsu, Frame},
+    split::{reflect, watershed},
+};
+use serde::{Deserialize, Serialize};
+use std::f64::consts::PI;
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq)]
+pub struct Settings {
+    pub min_um: f64,
+    pub max_um: f64,
+    pub offset: i32,
+    pub dark: bool,
+    pub split: bool,
+    pub drop_border: bool,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            min_um: 0.5,
+            max_um: 20.,
+            offset: 0,
+            dark: false,
+            split: true,
+            drop_border: true,
+        }
+    }
+}
+#[derive(Serialize)]
+pub struct Particle {
+    pub mask_index: usize,
+    pub area_px: usize,
+    pub diameter_um: f64,
+    pub area_um2: f64,
+    pub center_xy: [f64; 2],
+    pub touches_border: bool,
+}
+#[derive(Serialize)]
+pub struct Report {
+    pub settings: Settings,
+    pub threshold: i32,
+    pub scale: f64,
+    pub total: usize,
+    pub mean_um: Option<f64>,
+    pub d10_d50_d90_um: Option<[f64; 3]>,
+    pub histogram: [usize; 10],
+    pub particles: Vec<Particle>,
+}
+pub struct Analysis {
+    pub report: Report,
+    pub labels: Vec<u32>,
+    pub overlay: Vec<u8>,
+}
+
+fn blur(image: &[u8], w: usize) -> Vec<u8> {
+    let h = image.len() / w;
+    let mut tmp = vec![0u16; image.len()];
+    let mut out = vec![0u8; image.len()];
+    let taps: Vec<[usize; 5]> = (0..w)
+        .map(|x| std::array::from_fn(|i| reflect(x as isize + i as isize - 2, w)))
+        .collect();
+    for (input, row) in image.chunks_exact(w).zip(tmp.chunks_exact_mut(w)) {
+        for (out, &[a, b, c, d, e]) in row.iter_mut().zip(&taps) {
+            let p = |i: usize| input[i] as u16;
+            *out = p(a) + 4 * p(b) + 6 * p(c) + 4 * p(d) + p(e);
+        }
+    }
+    for y in 0..h {
+        let [a, b, c, d, e] = std::array::from_fn(|i| reflect(y as isize + i as isize - 2, h));
+        for x in 0..w {
+            let p = |i: usize| tmp[i * w + x];
+            out[y * w + x] = ((p(a) + 4 * p(b) + 6 * p(c) + 4 * p(d) + p(e) + 128) >> 8) as u8;
+        }
+    }
+    out
+}
+
+// Consume each matching component in scan order with a reusable flood queue.
+fn visit(image: &mut [u8], w: usize, value: u8, diagonal: bool, mut handle: impl FnMut(&[usize])) {
+    let h = image.len() / w;
+    let mut q = vec![];
+    for start in 0..image.len() {
+        if image[start] != value {
+            continue;
+        }
+        image[start] = 2;
+        q.clear();
+        q.push(start);
+        let mut k = 0;
+        while k < q.len() {
+            let i = q[k];
+            k += 1;
+            let (x, y) = (i % w, i / w);
+            for r in y.saturating_sub(1)..=(y + 1).min(h - 1) {
+                for c in x.saturating_sub(1)..=(x + 1).min(w - 1) {
+                    if !diagonal && r != y && c != x {
+                        continue;
+                    }
+                    let j = r * w + c;
+                    if image[j] == value {
+                        image[j] = 2;
+                        q.push(j);
+                    }
+                }
+            }
+        }
+        handle(&q);
+    }
+}
+fn edge(i: usize, w: usize, n: usize) -> bool {
+    i < w || i >= n - w || i.is_multiple_of(w) || i % w == w - 1
+}
+fn binary(gray: &[u8], w: usize, s: Settings) -> Result<(Vec<u8>, i32), &'static str> {
+    let img = blur(gray, w);
+    let mut hist = [0; 256];
+    for &v in &img {
+        hist[v as usize] += 1;
+    }
+    let t = otsu(&hist, img.len()).map_err(|_| "灰度单一，无法自动分割")? as i32 + s.offset;
+    let order = |rank: usize| {
+        let mut count = 0;
+        hist.iter()
+            .position(|&v| {
+                count += v;
+                count > rank
+            })
+            .unwrap() as f64
+    };
+    let median = (order((img.len() - 1) / 2) + order(img.len() / 2)) / 2.;
+    let sign = if s.dark { -1. } else { 1. };
+    let diff = (t as f64 - median) * sign;
+    let mut mask: Vec<u8> = img
+        .iter()
+        .map(|&v| (((v as i32 - t) as f64) * sign > 0.) as u8)
+        .collect();
+    if diff >= 15. {
+        let low = (t as f64 - sign * (0.3 * diff).min(20.)).clamp(1., 254.);
+        let mut weak: Vec<u8> = img
+            .iter()
+            .map(|&v| (((v as f64 - low) * sign) > 0.) as u8)
+            .collect();
+        visit(&mut weak, w, 1, false, |q| {
+            if q.iter().any(|&i| mask[i] != 0) {
+                for &i in q {
+                    mask[i] = 1;
+                }
+            }
+        });
+    }
+    let mut holes = mask.clone();
+    visit(&mut holes, w, 0, false, |q| {
+        if q.len() <= 256 && !q.iter().any(|&i| edge(i, w, mask.len())) {
+            for &i in q {
+                mask[i] = 1;
+            }
+        }
+    });
+    Ok((mask, t))
+}
+fn bounds(q: &[usize], w: usize) -> [usize; 4] {
+    let mut b = [usize::MAX, usize::MAX, 0, 0];
+    for &i in q {
+        let (x, y) = (i % w, i / w);
+        b = [b[0].min(x), b[1].min(y), b[2].max(x + 1), b[3].max(y + 1)];
+    }
+    b
+}
+fn segment(mut mask: Vec<u8>, w: usize, split: bool) -> (Vec<u32>, usize) {
+    let mut labels = vec![0u32; mask.len()];
+    let mut count = 0;
+    visit(&mut mask, w, 1, true, |q| {
+        if split && q.len() > 800 {
+            let [x, y, r, b] = bounds(q, w);
+            let stride = r - x;
+            let mut part = vec![0; (b - y) * stride];
+            for &i in q {
+                part[(i / w - y) * stride + i % w - x] = 1;
+            }
+            if watershed(&mut part, stride, q.len()) {
+                visit(&mut part, stride, 1, false, |chunk| {
+                    count += 1;
+                    for &i in chunk {
+                        labels[(y + i / stride) * w + x + i % stride] = count;
+                    }
+                });
+                return;
+            }
+        }
+        count += 1;
+        for &i in q {
+            labels[i] = count;
+        }
+    });
+    (labels, count as usize)
+}
+
+#[derive(Default, Clone)]
+struct Moments {
+    n: usize,
+    x: f64,
+    y: f64,
+    xx: f64,
+    yy: f64,
+    xy: f64,
+    light: f64,
+    xmin: usize,
+    ymin: usize,
+    xmax: usize,
+    ymax: usize,
+    border: bool,
+}
+impl Moments {
+    fn is_bar(&self) -> bool {
+        let n = self.n as f64;
+        if self.light <= 200. * n
+            || n <= 0.9 * ((self.xmax - self.xmin + 1) * (self.ymax - self.ymin + 1)) as f64
+        {
+            return false;
+        }
+        let a = self.xx - self.x * self.x / n;
+        let b = self.yy - self.y * self.y / n;
+        let d = (a - b).hypot(2. * (self.xy - self.x * self.y / n));
+        a + b + d > 9. * (a + b - d)
+    }
+}
+pub fn analyze(
+    f: &Frame,
+    mask: Option<&[u8]>,
+    scale: f64,
+    s: Settings,
+) -> Result<Analysis, &'static str> {
+    if f.bits != 8 {
+        return Err("颗粒分割仅支持 8 位图像，16 位请使用 ROI 测量");
+    }
+    if !(scale > 0.
+        && (scale * scale * f.gray.len() as f64).is_finite()
+        && scale * scale > 0.
+        && s.min_um >= 0.
+        && s.max_um > s.min_um
+        && s.max_um.is_finite()
+        && (-255..=255).contains(&s.offset))
+    {
+        return Err("请检查标定和粒径范围");
+    }
+    let mut gray: Vec<u8> = f.gray.iter().map(|&v| v as u8).collect();
+    if let Some(blocked) = mask {
+        if blocked.len() != gray.len() {
+            return Err("标注掩膜尺寸错误");
+        }
+        let mut sum = 0u64;
+        let mut n = 0;
+        for (&v, &b) in gray.iter().zip(blocked) {
+            if b == 0 {
+                sum += v as u64;
+                n += 1;
+            }
+        }
+        if n == 0 {
+            return Err("排除后没有有效像素");
+        }
+        let mean = (sum as f64 / n as f64).round_ties_even() as u8;
+        for (v, &b) in gray.iter_mut().zip(blocked) {
+            if b != 0 {
+                *v = mean;
+            }
+        }
+    }
+    let (binary, threshold) = binary(&gray, f.w, s)?;
+    let (labels, total) = segment(binary, f.w, s.split);
+    let mut sums = vec![
+        Moments {
+            xmin: f.w,
+            ymin: f.h,
+            ..Default::default()
+        };
+        total + 1
+    ];
+    for (i, &id) in labels.iter().enumerate() {
+        if id == 0 {
+            continue;
+        }
+        let a = &mut sums[id as usize];
+        let (x, y) = (i % f.w, i / f.w);
+        a.n += 1;
+        a.x += x as f64;
+        a.y += y as f64;
+        a.xx += (x * x) as f64;
+        a.yy += (y * y) as f64;
+        a.xy += (x * y) as f64;
+        a.light += gray[i] as f64;
+        a.xmin = a.xmin.min(x);
+        a.xmax = a.xmax.max(x);
+        a.ymin = a.ymin.min(y);
+        a.ymax = a.ymax.max(y);
+        a.border |= edge(i, f.w, labels.len());
+    }
+    let mut keep = vec![false; total + 1];
+    let mut particles = vec![];
+    let mut histogram = [0; 10];
+    for (id, a) in sums.iter().enumerate().skip(1) {
+        let n = a.n as f64;
+        let d = 2. * (n / PI).sqrt() * scale;
+        if d < s.min_um || d > s.max_um || (s.drop_border && a.border) || a.is_bar() {
+            continue;
+        }
+        keep[id] = true;
+        let bin = ((d - s.min_um) / (s.max_um - s.min_um) * 10.) as usize;
+        histogram[bin.min(9)] += 1;
+        particles.push(Particle {
+            mask_index: id - 1,
+            area_px: a.n,
+            diameter_um: d,
+            area_um2: n * scale.powi(2),
+            center_xy: [a.x / n, a.y / n],
+            touches_border: a.border,
+        });
+    }
+    let mut ds: Vec<_> = particles.iter().map(|p| p.diameter_um).collect();
+    ds.sort_unstable_by(f64::total_cmp);
+    let mean_um = (!ds.is_empty()).then(|| ds.iter().sum::<f64>() / ds.len() as f64);
+    let d10_d50_d90_um = mean_um.map(|_| {
+        [0.1, 0.5, 0.9].map(|q| {
+            let t = q * (ds.len() - 1) as f64;
+            let a = ds[t as usize];
+            a + (ds[t.ceil() as usize] - a) * t.fract()
+        })
+    });
+    let report = Report {
+        settings: s,
+        threshold,
+        scale,
+        total,
+        particles,
+        mean_um,
+        d10_d50_d90_um,
+        histogram,
+    };
+    let mut overlay = f.rgb.clone();
+    for (i, pixel) in overlay.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+        let id = labels[i];
+        if !keep[id as usize] {
+            continue;
+        }
+        if edge(i, f.w, labels.len())
+            || [i - 1, i + 1, i - f.w, i + f.w]
+                .iter()
+                .any(|&j| labels[j] != id)
+        {
+            *pixel = [28, 238, 177];
+        }
+    }
+    Ok(Analysis {
+        report,
+        labels,
+        overlay,
+    })
+}
+
+impl Report {
+    pub fn csv(&self, out: impl std::io::Write, panel: usize) -> std::io::Result<()> {
+        use std::io::{BufWriter, Write};
+        let mut writer = BufWriter::new(out);
+        writeln!(writer,"panel_index,mask_index,area_px,area_um2,equivalent_diameter_um,centroid_x_px,centroid_y_px,touches_border,um_per_px,threshold")?;
+        for p in &self.particles {
+            writeln!(
+                writer,
+                "{panel},{},{},{},{},{},{},{},{},{}",
+                p.mask_index,
+                p.area_px,
+                p.area_um2,
+                p.diameter_um,
+                p.center_xy[0],
+                p.center_xy[1],
+                p.touches_border,
+                self.scale,
+                self.threshold
+            )?;
+        }
+        writer.flush()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn touching_disks_and_no_split() {
+        let mask: Vec<_> = (0..13000i32)
+            .map(|i| {
+                let (x, y) = (i % 130, i / 130);
+                ((x - 42).pow(2).min((x - 86).pow(2)) + (y - 50).pow(2) <= 625) as u8
+            })
+            .collect();
+        assert_eq!(segment(mask.clone(), 130, false).1, 1);
+        let (labels, n) = segment(mask, 130, true);
+        assert_eq!(n, 2);
+        for id in 1..=2 {
+            assert_eq!(labels.iter().filter(|&&i| i == id).count(), 1900);
+        }
+    }
+    #[test]
+    fn solid_bbox_has_no_interior_background() {
+        let (labels, n) = segment(vec![1; 1600], 40, true);
+        assert_eq!(n, 1);
+        assert!(labels.iter().all(|&v| v == 1));
+    }
+    #[test]
+    fn calibration_and_empty_results() {
+        let mut f = Frame {
+            w: 100,
+            h: 100,
+            gray: vec![20; 10000],
+            rgb: vec![20; 30000],
+            bits: 8,
+        };
+        for y in 30..50 {
+            f.gray[y * 100 + 20..y * 100 + 40].fill(180);
+        }
+        let s = Settings::default();
+        let a = analyze(&f, None, 0.1, s).unwrap();
+        let b = analyze(&f, None, 0.2, s).unwrap();
+        assert_eq!(a.labels, b.labels);
+        assert_eq!(a.report.particles.len(), 1);
+        let p = &a.report.particles[0];
+        assert_eq!(p.center_xy, [29.5, 39.5]);
+        assert_eq!(a.report.d10_d50_d90_um, Some([p.diameter_um; 3]));
+        assert_eq!(a.report.histogram.iter().sum::<usize>(), 1);
+        assert_eq!(b.report.particles[0].diameter_um, 2. * p.diameter_um);
+        assert_eq!(b.report.particles[0].area_um2, 4. * p.area_um2);
+        let empty = analyze(&f, None, 0.1, Settings { min_um: 15., ..s }).unwrap();
+        assert!(empty.report.mean_um.is_none() && empty.report.d10_d50_d90_um.is_none());
+        assert!(analyze(&f, None, f64::NAN, s).is_err());
+        assert!(analyze(&f, Some(&[0]), 0.1, s).is_err());
+        f.bits = 16;
+        assert!(analyze(&f, None, 0.1, s).is_err());
+    }
+    #[test]
+    fn holes_and_image_edges() {
+        let mut gray = vec![20; 10000];
+        for y in 10..90 {
+            gray[y * 100 + 10..y * 100 + 90].fill(180);
+        }
+        for y in 20..26 {
+            gray[y * 100 + 20..y * 100 + 26].fill(20);
+        }
+        for y in 40..70 {
+            gray[y * 100 + 40..y * 100 + 30 + 40].fill(20);
+        }
+        let (mask, _) = binary(&gray, 100, Settings::default()).unwrap();
+        assert_eq!(mask[2222], 1);
+        assert_eq!(mask[5050], 0);
+        assert_eq!(mask[0], 0);
+    }
+}

@@ -133,7 +133,7 @@ fn fill(f: &Frame, p: &[Point], out: &mut [u8], value: u8) -> Result<(), &'stati
     }
     Ok(())
 }
-fn otsu(hist: &[usize], total: usize) -> Result<u16, &'static str> {
+pub(crate) fn otsu(hist: &[usize], total: usize) -> Result<u16, &'static str> {
     if hist.iter().filter(|&&x| x > 0).count() < 2 {
         return Err("uniform");
     }

@@ -85,6 +85,26 @@ pub fn panels(file: &Path, dir: &Path, um: f64) -> Result<(), Box<dyn std::error
                 };
                 let result = analyze(&f, &region, Some(&mask)).ok();
                 let prefix = format!("{i}.{}", legacy as usize);
+                if dir.join("settings.json").is_file() {
+                    let settings = serde_json::from_slice(&fs::read(dir.join("settings.json"))?)?;
+                    let t = Instant::now();
+                    let analysis = crate::particles::analyze(&f, Some(&mask), scale, settings)?;
+                    let elapsed = t.elapsed().as_secs_f64();
+                    fs::write(
+                        dir.join(format!("{prefix}.labels")),
+                        analysis
+                            .labels
+                            .iter()
+                            .flat_map(|v| v.to_le_bytes())
+                            .collect::<Vec<_>>(),
+                    )?;
+                    fs::write(
+                        dir.join(format!("{prefix}.particles")),
+                        serde_json::to_vec(
+                            &serde_json::json!({"seconds":elapsed,"report":analysis.report}),
+                        )?,
+                    )?;
+                }
                 fs::write(dir.join(format!("{prefix}.mask")), mask)?;
                 if let Some(r) = &result {
                     fs::write(dir.join(format!("{prefix}.target")), &r.target)?;

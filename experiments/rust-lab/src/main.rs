@@ -2,7 +2,9 @@
 mod bench;
 mod geometry;
 mod panels;
+mod particles;
 mod roi;
+mod split;
 mod ui;
 
 fn main() -> eframe::Result<()> {

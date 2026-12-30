@@ -1,6 +1,7 @@
 use crate::{
     geometry::{Point, Query, Reading},
     panels::{Bar, Bounds},
+    particles::{self, Analysis, Settings},
     roi::{self, Frame, Region, ResultMap},
 };
 use eframe::egui::{self, Color32, Pos2, RichText, Stroke, TextureHandle, Vec2};
@@ -32,6 +33,10 @@ struct Lab {
     texture: Option<TextureHandle>,
     region: Region,
     result: Option<ResultMap>,
+    grain_view: bool,
+    grains: Option<Analysis>,
+    settings: Settings,
+    grain_mask: bool,
     original: bool,
     scale: String,
     level: String,
@@ -63,6 +68,7 @@ impl Lab {
             index,
             bar,
             show_bar: true,
+            grain_mask: bar.is_some() && index > 0,
             note: note.into(),
             ..Self::empty()
         }
@@ -102,6 +108,7 @@ impl Lab {
         }
     }
     fn invalidate(&mut self) {
+        self.grains = None;
         self.result = None;
         self.texture = None;
         self.original = false;
@@ -188,7 +195,7 @@ impl Lab {
         if !self.pending.is_empty() {
             return Err("请先完成取点".into());
         }
-        if self.result.is_none() && self.records.is_empty() {
+        if self.result.is_none() && self.records.is_empty() && self.grains.is_none() {
             return Err("没有可导出的结果".into());
         }
         let scale = self.calibration()?;
@@ -203,7 +210,9 @@ impl Lab {
         "calibration":if self.applied.is_some(){"detected"}else if scale.is_some(){"manual"}else{"pixels"},"image":self.file.as_ref().and_then(|x|x.file_name()).map(|x|x.to_string_lossy()),
  "width":frame.w,"height":frame.h,"bits":frame.bits,"um_per_px":scale,
  "region":self.result.as_ref().map(|_|&self.region),"roi":self.result.as_ref().map(|r|&r.stats),
- "geometry":measurements});
+ "particle_mask_annotations":self.grain_mask,"particle_scope":"panel",
+        "particle_analysis":self.grains.as_ref().map(|g|&g.report),
+        "geometry":measurements});
         if let Some(path) = rfd::FileDialog::new()
             .set_file_name(format!("measurement-p{}.json", self.index))
             .add_filter("JSON", &["json"])
@@ -225,6 +234,141 @@ impl Lab {
                 .map_err(|e| format!("请指定新文件  ·  {e}"))?;
         }
         Ok(())
+    }
+    fn measure_grains(&mut self) -> Result<(), &'static str> {
+        let f = self.frame.as_ref().ok_or("请打开图像")?;
+        let scale = self.calibration()?.ok_or("请先核对并确认标定")?;
+        let blocked = if self.grain_mask {
+            Some(self.bar.ok_or("未识别标尺")?.mask(f, self.legacy))
+        } else {
+            None
+        };
+        self.grains = Some(particles::analyze(
+            f,
+            blocked.as_deref(),
+            scale,
+            self.settings,
+        )?);
+        self.texture = None;
+        self.original = false;
+        self.note = "青色轮廓为入选颗粒，悬停查看粒径".into();
+        Ok(())
+    }
+    fn grain_controls(&mut self, ui: &mut egui::Ui) {
+        ui.heading("颗粒分析");
+        ui.small("按当前整张子图统计，不使用 ROI 选区");
+        let before = (self.settings, self.grain_mask);
+        if self.bar.is_some() {
+            ui.checkbox(&mut self.grain_mask, "屏蔽顶部 16% 和标尺区");
+        }
+        let s = &mut self.settings;
+        ui.horizontal(|ui| {
+            ui.label("粒径");
+            ui.add(
+                egui::DragValue::new(&mut s.min_um)
+                    .speed(0.05)
+                    .range(0.0..=1e9),
+            );
+            ui.label("至");
+            ui.add(
+                egui::DragValue::new(&mut s.max_um)
+                    .speed(0.1)
+                    .range(0.0..=1e9),
+            );
+            ui.label("µm");
+        });
+        ui.horizontal(|ui| {
+            ui.label("阈值偏移");
+            ui.add(egui::DragValue::new(&mut s.offset).range(-255..=255));
+            ui.checkbox(&mut s.dark, "暗色颗粒");
+        });
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut s.split, "拆分粘连");
+            ui.checkbox(&mut s.drop_border, "排除触边");
+        });
+        if before != (self.settings, self.grain_mask) {
+            self.grains = None;
+            self.texture = None;
+            self.note = "参数已更改，请重新识别".into();
+        }
+        if ui
+            .add_sized(
+                [ui.available_width(), 34.],
+                egui::Button::new(RichText::new("识别颗粒").color(Color32::WHITE)).fill(TEAL),
+            )
+            .clicked()
+        {
+            if let Err(e) = self.measure_grains() {
+                self.note = e.into();
+            }
+        }
+        let Some(a) = &self.grains else { return };
+        let r = &a.report;
+        ui.label(
+            RichText::new(format!("{} 个颗粒", r.particles.len()))
+                .size(22.)
+                .color(TEAL),
+        );
+        ui.small(format!("分割区域 {}   ·   阈值 {}", r.total, r.threshold));
+        if ui.checkbox(&mut self.original, "查看原图").changed() {
+            self.texture = None;
+        }
+        if let (Some(mean), Some([lo, mid, hi])) = (r.mean_um, r.d10_d50_d90_um) {
+            ui.label(format!("平均等效直径  {mean:.4} µm"));
+            ui.label(format!(
+                "D10   {lo:.4}     D50   {mid:.4}\nD90   {hi:.4} µm   ·   按数量"
+            ));
+            let peak = *r.histogram.iter().max().unwrap() as f32;
+            let step = (r.settings.max_um - r.settings.min_um) / 10.;
+            let (rect, resp) =
+                ui.allocate_exact_size(Vec2::new(ui.available_width(), 76.), egui::Sense::hover());
+            let dx = rect.width() / 10.;
+            for (i, &n) in r.histogram.iter().enumerate() {
+                let x = rect.min.x + dx * i as f32;
+                let h = rect.height() * n as f32 / peak;
+                ui.painter().rect_filled(
+                    egui::Rect::from_min_size(Pos2::new(x, rect.max.y - h), Vec2::new(dx - 2., h)),
+                    2.,
+                    TEAL,
+                );
+            }
+            if let Some(pt) = resp.hover_pos() {
+                let i = (((pt.x - rect.min.x) / dx) as usize).min(9);
+                let left = r.settings.min_um + i as f64 * step;
+                resp.on_hover_text(format!(
+                    "{:.4} – {:.4} µm   {} 个",
+                    left,
+                    left + step,
+                    r.histogram[i]
+                ));
+            }
+            ui.small(format!(
+                "{} – {} µm   ·   等宽 10 组",
+                r.settings.min_um, r.settings.max_um
+            ));
+            if ui.button("导出颗粒 CSV").clicked() {
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_file_name(format!("particles-p{}.csv", self.index))
+                    .add_filter("CSV", &["csv"])
+                    .save_file()
+                {
+                    if !path
+                        .extension()
+                        .is_some_and(|s| s.eq_ignore_ascii_case("csv"))
+                    {
+                        self.note = "请选择 CSV 文件".into();
+                        return;
+                    }
+                    self.note =
+                        match std::fs::File::create_new(path).and_then(|f| r.csv(f, self.index)) {
+                            Ok(()) => "已导出颗粒 CSV".into(),
+                            Err(e) => format!("请指定新文件 · {e}"),
+                        };
+                }
+            }
+        } else {
+            ui.label("没有符合当前条件的颗粒。");
+        }
     }
     fn controls(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing = Vec2::new(7., 9.);
@@ -259,9 +403,10 @@ impl Lab {
             {
                 self.clear_auto();
             }
-            if ui
-                .checkbox(&mut self.mask, "排除顶部 16% 和标尺区")
-                .changed()
+            if !self.grain_view
+                && ui
+                    .checkbox(&mut self.mask, "排除顶部 16% 和标尺区")
+                    .changed()
             {
                 self.invalidate();
             }
@@ -288,6 +433,26 @@ impl Lab {
             ui.label("µm / px");
         });
         ui.separator();
+        ui.horizontal(|ui| {
+            let prev = self.grain_view;
+            ui.selectable_value(&mut self.grain_view, false, "ROI 与几何");
+            ui.selectable_value(&mut self.grain_view, true, "颗粒与粒径");
+            if prev != self.grain_view {
+                self.original = false;
+                self.texture = None;
+                self.pending.clear();
+                self.note = if self.grain_view {
+                    "颗粒统计使用当前整张子图"
+                } else {
+                    "已返回 ROI 与几何测量"
+                }
+                .into();
+            }
+        });
+        if self.grain_view {
+            self.grain_controls(ui);
+            return;
+        }
         for (title, range) in [("局部分析", 0..3), ("几何测量", 3..7)] {
             ui.heading(title);
             ui.horizontal_wrapped(|ui| {
@@ -458,11 +623,13 @@ impl Lab {
             return;
         };
         if self.texture.is_none() {
-            let rgb = self
-                .result
-                .as_ref()
-                .filter(|_| !self.original)
-                .map_or(&f.rgb, |r| &r.overlay);
+            let rgb = if self.original {
+                &f.rgb
+            } else if self.grain_view {
+                self.grains.as_ref().map_or(&f.rgb, |a| &a.overlay)
+            } else {
+                self.result.as_ref().map_or(&f.rgb, |r| &r.overlay)
+            };
             let limit = ui.ctx().input(|i| i.max_texture_side).min(8192);
             let step = f.w.max(f.h).div_ceil(limit).max(1);
             let img = if step == 1 {
@@ -512,15 +679,17 @@ impl Lab {
                     painter.circle_filled(pos(point), 3., color);
                 }
             };
-            trace(&self.region.points, true, GOLD);
-            for p in &self.region.exclusions {
-                trace(p, true, Color32::LIGHT_RED)
-            }
-            for (q, r, _) in &self.records {
-                for pair in r.sections.iter().flatten() {
-                    trace(pair, false, GOLD)
+            if !self.grain_view {
+                trace(&self.region.points, true, GOLD);
+                for p in &self.region.exclusions {
+                    trace(p, true, Color32::LIGHT_RED)
                 }
-                trace(&q.points, q.kind == "area", Color32::LIGHT_GREEN)
+                for (q, r, _) in &self.records {
+                    for pair in r.sections.iter().flatten() {
+                        trace(pair, false, GOLD)
+                    }
+                    trace(&q.points, q.kind == "area", Color32::LIGHT_GREEN)
+                }
             }
             if let Some(b) = self.bar.filter(|_| self.show_bar) {
                 let edge = b.edge(self.legacy);
@@ -532,7 +701,26 @@ impl Lab {
                 }
             }
             trace(&self.pending, false, Color32::WHITE);
-            if response.clicked() {
+            if self.grain_view {
+                if let (Some(result), Some(pt)) = (&self.grains, response.hover_pos()) {
+                    let frac = (pt - rect.min) / draw;
+                    let x = ((frac.x * f.w as f32) as usize).min(f.w - 1);
+                    let y = ((frac.y * f.h as f32) as usize).min(f.h - 1);
+                    let id = result.labels[y * f.w + x] as usize;
+                    let list = &result.report.particles;
+                    if id > 0 {
+                        if let Ok(k) = list.binary_search_by_key(&(id - 1), |p| p.mask_index) {
+                            let p = &list[k];
+                            response.on_hover_text(format!(
+                                "ID {}  ·  {:.6} µm  ·  {} px²",
+                                id - 1,
+                                p.diameter_um,
+                                p.area_px
+                            ));
+                        }
+                    }
+                }
+            } else if response.clicked() {
                 if let Some(pt) = response.interact_pointer_pos() {
                     let frac = (pt - rect.min) / draw;
                     clicked = Some([frac.x as f64 * f.w as f64, frac.y as f64 * f.h as f64]);
@@ -683,7 +871,7 @@ impl eframe::App for Workspace {
 }
 impl Lab {
     fn render(&mut self, ctx: &egui::Context) {
-        if !ctx.wants_keyboard_input() {
+        if !self.grain_view && !ctx.wants_keyboard_input() {
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.pending.clear()
             }
@@ -719,6 +907,17 @@ impl Lab {
                 if let Ok(text) = std::fs::read_to_string(dir.join("calibration.txt")) {
                     self.apply_bar(text.trim().parse().unwrap()).unwrap();
                     self.mask = true;
+                    if dir.join("particles.flag").exists() {
+                        self.grain_view = true;
+                        self.measure_grains().unwrap();
+                        let a = self.grains.as_ref().unwrap();
+                        a.report
+                            .csv(
+                                std::fs::File::create_new(dir.join("particles.csv")).unwrap(),
+                                self.index,
+                            )
+                            .unwrap();
+                    }
                 }
                 self.analyze().unwrap();
             }

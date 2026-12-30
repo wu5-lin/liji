@@ -1,6 +1,6 @@
-# Liji Rust Lab v0.2.0
+# Liji Rust Lab v0.3.0
 
-独立的 Windows x64 离线实验版，验证 ROI 和几何测量的精度与资源开销。不会升级或覆盖 Liji 正式版。当前构建未签名。请保留原图和正式版，先用已知尺寸的标准样品核对标定。
+独立的 Windows x64 离线实验版，验证颗粒分析、ROI 和几何测量的精度与资源开销。不会升级或覆盖 Liji 正式版。当前构建未签名。请保留原图和正式版，先用已知尺寸的标准样品核对标定。
 
 ## 快速上手
 
@@ -11,7 +11,16 @@
 5. 长度点两端，夹角点三次且第二点为顶点，面积按多边形闭合。测宽时垂直跨过单条亮带或暗带，两侧留足背景，选择 1、3、5、7 或 9 条平行截线。检查金色线段和有效条数。图像边缘、低对比度或多重边缘可能导致截线被拒绝。
 6. “导出全部子图”在选择的目录下新建独立文件夹，保存无标记 PNG。8 位输出 RGB，16 位灰度保留原始位深，透明度和元数据不保留。导出当前面板的测量 JSON 到新文件。结果含原图文件名、标定、选区和取点位置，分享前检查内容。更换图片或关闭前先导出，实验版不自动保存。
 
-显示缩放不改变原图分析分辨率。压缩图像可能存在解码差异。未验证仪器误差、像素各向异性、样品倾斜或人工取点偏差。尚未迁移完整颗粒分割、项目管理、批量模板及样品对比。
+显示缩放不改变原图分析分辨率。压缩图像可能存在解码差异。未验证仪器误差、像素各向异性、样品倾斜或人工取点偏差。尚未迁移自适应局部阈值、手动颗粒编辑、项目管理、批量模板及样品对比。
+
+## 颗粒与粒径
+
+1. 打开 8 位图并确认当前子图的 µm/px。切换到“颗粒与粒径”。颗粒模式按当前整张子图统计，与 ROI 面积占比互相独立。16 位图保留原有 ROI 和几何测量功能，不会静默降低位深做颗粒分析。
+2. 核对标注屏蔽范围。自动拆分且检测到标尺的面板默认屏蔽顶部和标尺，按正式版规则用其余像素平均值填充。该处理不等于严格排除像素，请检查标注区附近的分割。默认筛选 0.5 至 20 µm 的亮颗粒，排除触及图像边缘的标签。可以改选暗色颗粒、调整阈值偏移或关闭粘连拆分。
+3. 点击“识别颗粒”。青色轮廓标记筛选结果，悬停查看从 0 起的 mask_index、等效直径和像素面积。按原图复核噪声、孔隙和团聚体，尤其注意过分割与漏分割。改变参数需重新识别。
+4. 等效直径按 2 × √(像素面积 / π) × µm/px 计算。D10、D50、D90 按颗粒数量线性插值。直方图覆盖筛选范围，按等宽 10 组计数，只有末组含右端点。CSV 导出当前面板入选颗粒，质心坐标按子图像素中心索引，x 为列、y 为行。JSON 同时保存标定、设置、统计和颗粒数据。关闭或换图前导出。
+
+分割顺序为高斯去噪、Otsu 双阈值滞回、填补至多 256 px² 的内部小孔、8 连通标记。对超过 800 px² 的连通区域可按距离峰值和分水岭拆分，再按 4 连通编号。按正式版规则过滤高亮细长实心标记。实心矩形完全填满外接框时缺少内部背景，实验版保留该区域交给粒径等条件筛选，避免旧版分水岭在这个特例丢失整个区域。标定准确性和分割准确性需要分别评估。
 
 ## 标尺与拆图规则
 
@@ -22,11 +31,11 @@
 
 ## Development and reproduction
 
-Run from the repository root on Windows x64 with Rust, Python 3.12 and the Liji desktop dependencies. The package script runs release tests and builds the desktop executable. Supply NSIS 3 on PATH or pass the path to makensis.exe. Packages are written to dist/rust-lab/v0.2.0. Uninstall with Uninstall.exe in the application directory.
+Run from the repository root on Windows x64 with Rust, Python 3.12 and the Liji desktop dependencies. The package script runs release tests and builds the desktop executable. Supply NSIS 3 on PATH or pass the path to makensis.exe. Packages are written to dist/rust-lab/v0.3.0. Uninstall with Uninstall.exe in the application directory.
 
 ```powershell
 python experiments/rust-lab/package.py
-$exe = "dist/rust-lab/v0.2.0/Liji-Rust-Lab/Liji-Rust-Lab.exe"
+$exe = "dist/rust-lab/v0.3.0/Liji-Rust-Lab/Liji-Rust-Lab.exe"
 python experiments/rust-lab/benchmark.py $exe --report build/rust-lab/fixtures.json
 python experiments/rust-lab/benchmark_gui.py dist/Liji/Liji.exe $exe build/rust-lab/gui.json
 ```
@@ -38,3 +47,6 @@ For measurements with benchmark.py add `--source <local-image> --bar-um <actual-
 The harness compares masks and overlays byte for byte, exact integer counts, sorted component area/border pairs, and numeric readings at absolute tolerance 1e-10 plus relative tolerance 1e-12. Real-image timings sum per-field kernel times, excluding file I/O, after a warm-up. Geometry repeats boundary length, angle and area queries 1000 times per field, including result construction. Width is checked separately on fixtures. Process peaks include imports, decoding and output. The GUI script samples process working sets 10 seconds after launch with a generated test PNG. It does not measure GPU memory. The two desktop builds have different feature sets.
 
 MIT license. Refer to the repository LICENSE and packaged THIRD-PARTY.txt.
+
+
+For particle regression on a private 8-bit SEM figure run `python experiments/rust-lab/check_particles.py <exe> <figure> <bar_um> <private-report.json>`. This checks both calibration modes against fresh reference labels, accepted particle IDs, areas, equivalent diameters, histogram and number percentiles. Optional flags include `--dark`, `--offset 3`, and `--no-split`. The reference requires a common physical bar length and a detectable bar in each panel. Timing fields are single-run diagnostics with different output preparation, not controlled speed benchmarks.
