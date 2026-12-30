@@ -10,7 +10,7 @@ import zipfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-DEST = ROOT / "dist/rust-lab"
+BASE = ROOT / "dist/rust-lab"
 TARGET = ROOT / "build/rust-lab/target"
 
 
@@ -39,7 +39,8 @@ def package(makensis):
     meta = json.loads(subprocess.check_output(["cargo", "metadata", "--locked", "--format-version", "1",
                                                "--filter-platform", host]))
     version = next(p["version"] for p in meta["packages"] if p["name"] == "liji-lab")
-    stage = DEST / "Liji-Rust-Lab"
+    dest = BASE / f"v{version}"
+    stage = dest / "Liji-Rust-Lab"
     stage.mkdir(parents=True, exist_ok=True)
     items = ["Liji-Rust-Lab.exe", "README.md", "LICENSE", "THIRD-PARTY.txt"]
     shutil.copyfile(TARGET / "release/liji-lab.exe", stage / items[0])
@@ -47,14 +48,14 @@ def package(makensis):
     shutil.copyfile(ROOT / items[2], stage / items[2])
     (stage / items[3]).write_text("\n\n".join(notices(meta["packages"])), encoding="utf8")
     prefix = f"Liji-Rust-Lab-v{version}-Windows-x64"
-    portable = DEST / (prefix + "-portable.zip")
-    setup = DEST / (prefix + "-Setup.exe")
+    portable = dest / (prefix + "-portable.zip")
+    setup = dest / (prefix + "-Setup.exe")
     with zipfile.ZipFile(portable, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for name in items:
             z.write(stage / name, f"{stage.name}/{name}")
-    subprocess.run([makensis, "/V2", f"/DDEST={DEST}", f"/DVERSION={version}", "installer.nsi"], check=True)
-    (DEST / "SHA256SUMS.txt").write_text("".join(
-        f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(DEST).as_posix()}\n"
+    subprocess.run([makensis, "/V2", f"/DDEST={dest}", f"/DVERSION={version}", "installer.nsi"], check=True)
+    (dest / "SHA256SUMS.txt").write_text("".join(
+        f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(dest).as_posix()}\n"
         for p in (setup, portable, stage / items[0])), encoding="ascii")
 
 

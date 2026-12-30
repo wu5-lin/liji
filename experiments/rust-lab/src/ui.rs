@@ -1,5 +1,6 @@
 use crate::{
     geometry::{Point, Query, Reading},
+    panels::{Bar, Bounds},
     roi::{self, Frame, Region, ResultMap},
 };
 use eframe::egui::{self, Color32, Pos2, RichText, Stroke, TextureHandle, Vec2};
@@ -19,6 +20,14 @@ const TOOLS: [(&str, &str, usize); 7] = [
 #[derive(Default)]
 struct Lab {
     file: Option<PathBuf>,
+    bounds: Bounds,
+    index: usize,
+    bar: Option<Bar>,
+    length: String,
+    applied: Option<f64>,
+    legacy: bool,
+    mask: bool,
+    show_bar: bool,
     frame: Option<Frame>,
     texture: Option<TextureHandle>,
     region: Region,
@@ -38,18 +47,48 @@ struct Lab {
     ticks: u8,
 }
 impl Lab {
-    fn open(&mut self, path: PathBuf) {
-        match Frame::load(&path) {
-            Ok(frame) => {
-                *self = Self {
-                    file: Some(path),
-                    frame: Some(frame),
-                    smoke: self.smoke.take(),
-                    ..Self::empty()
-                };
-                self.note = "请核对比例尺。留空时使用像素单位。".into();
-            }
-            Err(e) => self.note = format!("打开失败  ·  {e}"),
+    fn view(file: PathBuf, frame: Frame, bounds: Bounds, index: usize, detect: bool) -> Self {
+        let bar = if detect { frame.bar() } else { None };
+        let note = if !detect {
+            "已拆分，切换子图核对标尺"
+        } else if bar.is_some() {
+            "请核对金色标尺位置并输入实际长度"
+        } else {
+            "未识别可靠标尺，可手动输入比例尺"
+        };
+        Self {
+            file: Some(file),
+            frame: Some(frame),
+            bounds,
+            index,
+            bar,
+            show_bar: true,
+            note: note.into(),
+            ..Self::empty()
+        }
+    }
+    fn apply_bar(&mut self, um: f64) -> Result<(), &'static str> {
+        let scale = self
+            .bar
+            .and_then(|b| b.scale(um, self.legacy))
+            .ok_or("请核对标尺及实际长度")?;
+        self.invalidate();
+        self.scale = scale.to_string();
+        self.applied = Some(um);
+        self.note = "已按当前子图标定，请重新分析 ROI".into();
+        Ok(())
+    }
+    fn clear_auto(&mut self) {
+        if self.applied.take().is_some() {
+            self.scale.clear();
+        }
+        self.invalidate();
+    }
+    fn annotation(&self) -> Option<Vec<u8>> {
+        if self.mask {
+            Some(self.bar?.mask(self.frame.as_ref()?, self.legacy))
+        } else {
+            None
         }
     }
     fn empty() -> Self {
@@ -94,7 +133,11 @@ impl Lab {
             Some(self.level.trim().parse().map_err(|_| "请输入整数阈值")?)
         };
         let frame = self.frame.as_ref().ok_or("请先打开图像")?;
-        self.result = Some(roi::analyze(frame, &self.region, None)?);
+        self.result = Some(roi::analyze(
+            frame,
+            &self.region,
+            self.annotation().as_deref(),
+        )?);
         self.original = false;
         self.texture = None;
         self.note = "分析完成  ·  青色为目标，暗区已排除".into();
@@ -153,12 +196,16 @@ impl Lab {
         for (q, _, _) in &self.records {
             measurements.push(serde_json::json!({"query":q,"reading":q.read(frame,scale)?}));
         }
-        let doc = serde_json::json!({"lab":"0.1.0","image":self.file.as_ref().and_then(|x|x.file_name()).map(|x|x.to_string_lossy()),
+        let doc = serde_json::json!({"lab":env!("CARGO_PKG_VERSION"),
+        "panel_index":self.index,"bounds_r0_r1_c0_c1":self.bounds,
+        "bar_candidate":self.bar,"bar_um":self.applied,"mask_annotations":self.mask,
+        "edge_mode":if self.legacy{"legacy_0.8.0"}else{"linear_half_height"},
+        "calibration":if self.applied.is_some(){"detected"}else if scale.is_some(){"manual"}else{"pixels"},"image":self.file.as_ref().and_then(|x|x.file_name()).map(|x|x.to_string_lossy()),
  "width":frame.w,"height":frame.h,"bits":frame.bits,"um_per_px":scale,
  "region":self.result.as_ref().map(|_|&self.region),"roi":self.result.as_ref().map(|r|&r.stats),
  "geometry":measurements});
         if let Some(path) = rfd::FileDialog::new()
-            .set_file_name("measurement.json")
+            .set_file_name(format!("measurement-p{}.json", self.index))
             .add_filter("JSON", &["json"])
             .save_file()
         {
@@ -182,6 +229,50 @@ impl Lab {
     fn controls(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing = Vec2::new(7., 9.);
         ui.heading("比例尺标定");
+        if let Some(b) = self.bar {
+            ui.horizontal(|ui| {
+                ui.colored_label(TEAL, format!("{:.6} px", b.edge(self.legacy).width_px));
+                ui.checkbox(&mut self.show_bar, "显示端点");
+            });
+            ui.horizontal(|ui| {
+                if ui
+                    .add(
+                        egui::TextEdit::singleline(&mut self.length)
+                            .desired_width(96.)
+                            .hint_text("标尺长度"),
+                    )
+                    .changed()
+                {
+                    self.clear_auto();
+                }
+                ui.label("µm");
+                if ui.button("确认标定").clicked() {
+                    let um = self.length.trim().parse().unwrap_or_default();
+                    if let Err(msg) = self.apply_bar(um) {
+                        self.note = msg.into();
+                    }
+                }
+            });
+            if ui
+                .checkbox(&mut self.legacy, "复现旧版插值 (v0.8.0)")
+                .changed()
+            {
+                self.clear_auto();
+            }
+            if ui
+                .checkbox(&mut self.mask, "排除顶部 16% 和标尺区")
+                .changed()
+            {
+                self.invalidate();
+            }
+        } else {
+            ui.small("无可用标尺，请手动标定或用像素。");
+        }
+        ui.small(if self.applied.is_some() {
+            "已标定 · 手动修改下方数值将覆盖标定"
+        } else {
+            "手动比例尺 · 留空按像素测量"
+        });
         ui.horizontal(|ui| {
             if ui
                 .add(
@@ -191,6 +282,7 @@ impl Lab {
                 )
                 .changed()
             {
+                self.applied = None;
                 self.invalidate();
             }
             ui.label("µm / px");
@@ -378,7 +470,7 @@ impl Lab {
             } else {
                 let mut buf = vec![];
                 for row in rgb.chunks_exact(f.w * 3).step_by(step) {
-                    for p in row.chunks_exact(3).step_by(step) {
+                    for p in row.as_chunks::<3>().0.iter().step_by(step) {
                         buf.extend_from_slice(p)
                     }
                 }
@@ -430,6 +522,15 @@ impl Lab {
                 }
                 trace(&q.points, q.kind == "area", Color32::LIGHT_GREEN)
             }
+            if let Some(b) = self.bar.filter(|_| self.show_bar) {
+                let edge = b.edge(self.legacy);
+                let y = b.row as f64 + 0.5;
+                let (a, z) = (edge.left + 0.5, edge.right + 0.5);
+                trace(&[[a, y], [z, y]], false, GOLD);
+                for x in [a, z] {
+                    trace(&[[x, y - 12.], [x, y + 12.]], false, GOLD);
+                }
+            }
             trace(&self.pending, false, Color32::WHITE);
             if response.clicked() {
                 if let Some(pt) = response.interact_pointer_pos() {
@@ -446,12 +547,142 @@ impl Lab {
         }
     }
 }
-impl eframe::App for Lab {
+struct Workspace {
+    views: Vec<Lab>,
+    active: usize,
+}
+impl Workspace {
+    fn open(&mut self, path: PathBuf) {
+        match Frame::load(&path) {
+            Ok(frame) => {
+                let boxes = frame.split();
+                let split = boxes.len() > 1 || boxes[0] != frame.bounds();
+                let mut views = vec![];
+                if split {
+                    for (i, &bounds) in boxes.iter().enumerate() {
+                        views.push(Lab::view(
+                            path.clone(),
+                            frame.crop(bounds),
+                            bounds,
+                            i + 1,
+                            true,
+                        ));
+                    }
+                }
+                let full = frame.bounds();
+                views.insert(0, Lab::view(path, frame, full, 0, !split));
+                self.views = views;
+                self.active = usize::from(split);
+            }
+            Err(e) => self.views[self.active].note = format!("打开失败  ·  {e}"),
+        }
+    }
+    fn save_crops(&self, dir: &std::path::Path) -> Result<(), String> {
+        let folder = dir.join(format!(
+            "{}-panels",
+            self.views[0]
+                .file
+                .as_ref()
+                .and_then(|p| p.file_stem())
+                .unwrap_or_default()
+                .to_string_lossy()
+        ));
+        std::fs::create_dir(&folder).map_err(|e| format!("请选择空位置 · {e}"))?;
+        for view in &self.views[1..] {
+            let path = folder.join(format!("p{:02}.png", view.index));
+            view.frame
+                .as_ref()
+                .unwrap()
+                .save_png(&path)
+                .map_err(|e| format!("子图 {} 导出失败 · {e}", view.index))?;
+        }
+        Ok(())
+    }
+}
+impl eframe::App for Workspace {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         if let Some(path) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))
         {
             self.open(path)
         }
+        egui::TopBottomPanel::top("nav")
+            .frame(egui::Frame::new().inner_margin(15).fill(Color32::WHITE))
+            .show(ctx, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new("Liji  /  Rust Lab")
+                            .color(INK)
+                            .strong()
+                            .size(21.),
+                    );
+                    ui.colored_label(TEAL, concat!(env!("CARGO_PKG_VERSION"), "  实验版"));
+                    ui.separator();
+                    if ui.button("打开图像").clicked() {
+                        if let Some(p) = rfd::FileDialog::new()
+                            .add_filter("Image", &["png", "tif", "tiff", "bmp", "jpg", "jpeg"])
+                            .pick_file()
+                        {
+                            self.open(p)
+                        }
+                    }
+                    if self.views.len() > 1 && ui.button("导出全部子图").clicked() {
+                        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                            self.views[self.active].note = match self.save_crops(&dir) {
+                                Ok(()) => "已保存子图 PNG".into(),
+                                Err(e) => e,
+                            };
+                        }
+                    }
+                    let view = &mut self.views[self.active];
+                    if ui.button("导出 JSON").clicked() {
+                        if let Err(e) = view.export() {
+                            view.note = e
+                        }
+                    }
+                    if ui.button("适应").clicked() {
+                        view.zoom = 1.
+                    }
+                    ui.add(
+                        egui::Slider::new(&mut view.zoom, 1.0..=16.0)
+                            .logarithmic(true)
+                            .suffix("×"),
+                    );
+                });
+            });
+        if self.views.len() > 1 {
+            egui::TopBottomPanel::top("panels").show(ctx, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(format!("识别到 {} 张子图", self.views.len() - 1));
+                    let prev = self.active;
+                    for (i, v) in self.views.iter().enumerate() {
+                        let name = if i == 0 {
+                            "整图".into()
+                        } else {
+                            format!(
+                                "P{}  {}",
+                                i,
+                                if v.calibration().ok().flatten().is_some() {
+                                    "已标定"
+                                } else if v.bar.is_some() {
+                                    "待确认"
+                                } else {
+                                    "手动"
+                                }
+                            )
+                        };
+                        ui.selectable_value(&mut self.active, i, name);
+                    }
+                    if prev != self.active {
+                        self.views[prev].texture = None;
+                    }
+                });
+            });
+        }
+        self.views[self.active].render(ctx);
+    }
+}
+impl Lab {
+    fn render(&mut self, ctx: &egui::Context) {
         if !ctx.wants_keyboard_input() {
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.pending.clear()
@@ -463,41 +694,6 @@ impl eframe::App for Lab {
                 self.undo()
             }
         }
-        egui::TopBottomPanel::top("nav")
-            .frame(egui::Frame::new().inner_margin(15).fill(Color32::WHITE))
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("Liji  /  Rust Lab")
-                            .color(INK)
-                            .strong()
-                            .size(21.),
-                    );
-                    ui.colored_label(TEAL, "0.1.0  实验版");
-                    ui.separator();
-                    if ui.button("打开图像").clicked() {
-                        if let Some(p) = rfd::FileDialog::new()
-                            .add_filter("Image", &["png", "tif", "tiff", "bmp", "jpg", "jpeg"])
-                            .pick_file()
-                        {
-                            self.open(p)
-                        }
-                    }
-                    if ui.button("导出 JSON").clicked() {
-                        if let Err(e) = self.export() {
-                            self.note = e
-                        }
-                    }
-                    if ui.button("适应").clicked() {
-                        self.zoom = 1.
-                    }
-                    ui.add(
-                        egui::Slider::new(&mut self.zoom, 1.0..=16.0)
-                            .logarithmic(true)
-                            .suffix("×"),
-                    );
-                });
-            });
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 if let Some(f) = &self.frame {
@@ -520,10 +716,23 @@ impl eframe::App for Lab {
             let dir = dir.clone();
             self.ticks += 1;
             if self.ticks == 2 {
+                if let Ok(text) = std::fs::read_to_string(dir.join("calibration.txt")) {
+                    self.apply_bar(text.trim().parse().unwrap()).unwrap();
+                    self.mask = true;
+                }
                 self.analyze().unwrap();
             }
             if self.ticks == 5 {
                 let s = &self.result.as_ref().unwrap().stats;
+                std::fs::write(
+                    dir.join("view.json"),
+                    serde_json::to_vec(&serde_json::json!({
+                        "index":self.index, "bounds":self.bounds,"scale":self.region.scale,
+                        "area":s.area,"target":s.target
+                    }))
+                    .unwrap(),
+                )
+                .unwrap();
                 std::fs::write(
                     dir.join("ui-ok.txt"),
                     format!("{} {} {}", s.threshold, s.valid, s.target),
@@ -536,10 +745,11 @@ impl eframe::App for Lab {
     }
 }
 pub fn start(path: Option<PathBuf>) -> eframe::Result<()> {
-    let smoke = path
-        .as_ref()
-        .is_some_and(|p| p.as_os_str() == "--ui-test")
-        .then(|| PathBuf::from(std::env::args_os().nth(2).unwrap()));
+    let smoke = if path.as_deref() == Some(std::path::Path::new("--ui-test")) {
+        std::env::args_os().nth(2).map(PathBuf::from)
+    } else {
+        None
+    };
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1110., 735.])
@@ -576,14 +786,53 @@ pub fn start(path: Option<PathBuf>) -> eframe::Result<()> {
                     font.size += 2.;
                 }
             });
-            let mut app = Lab::empty();
+            let mut app = Workspace {
+                views: vec![Lab::empty()],
+                active: 0,
+            };
             if let Some(dir) = smoke {
                 app.open(dir.join("fixture.png"));
-                app.smoke = Some(dir)
+                app.views[app.active].smoke = Some(dir)
             } else if let Some(p) = path {
                 app.open(p)
             }
             Ok(Box::new(app))
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn panel_calibration_is_local_and_changing_modes_invalidates_roi() {
+        let make = |index| {
+            let mut f = Frame {
+                w: 240,
+                h: 220,
+                bits: 8,
+                gray: vec![80; 240 * 220],
+                rgb: vec![80; 240 * 220 * 3],
+            };
+            for y in 150..167 {
+                f.gray[y * 240 + 60..y * 240 + 160].fill(250);
+            }
+            Lab::view(PathBuf::new(), f, [0, 220, 0, 240], index, true)
+        };
+        let mut ws = Workspace {
+            views: vec![Lab::empty(), make(1), make(2)],
+            active: 1,
+        };
+        ws.views[1].apply_bar(20.).unwrap();
+        ws.views[1].analyze().unwrap();
+        ws.active = 2;
+        assert_eq!(ws.views[ws.active].calibration(), Ok(None));
+        ws.views[2].apply_bar(10.).unwrap();
+        assert_eq!(ws.views[1].calibration(), Ok(Some(0.2)));
+        ws.views[1].legacy = true;
+        ws.views[1].clear_auto();
+        assert!(ws.views[1].result.is_none());
+        assert_eq!(ws.views[1].calibration(), Ok(None));
+        assert_eq!(ws.views[2].calibration(), Ok(Some(0.1)));
+    }
 }

@@ -49,7 +49,9 @@ impl Frame {
             let rgb = img.into_rgb8().into_raw();
             // OpenCV RGB2GRAY 15-bit integer coefficients.
             let gray = rgb
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .map(|v| {
                     ((v[0] as u32 * 9798 + v[1] as u32 * 19235 + v[2] as u32 * 3735 + 16384) >> 15)
                         as u16
@@ -109,15 +111,17 @@ fn fill(f: &Frame, p: &[Point], out: &mut [u8], value: u8) -> Result<(), &'stati
         if a[1] > b[1] {
             std::mem::swap(&mut a, &mut b)
         }
-        for row in (a[1] - 0.5).ceil() as usize..(b[1] - 0.5).ceil() as usize {
+        let first = (a[1] - 0.5).ceil() as usize;
+        let end = (b[1] - 0.5).ceil() as usize;
+        for (row, line) in cuts.iter_mut().enumerate().take(end).skip(first) {
             let x = a[0] + (row as f64 + 0.5 - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
-            cuts[row].push(((x - 0.5).ceil() as usize).min(f.w));
+            line.push(((x - 0.5).ceil() as usize).min(f.w));
         }
     }
     let mut any = false;
     for (line, xs) in out.chunks_exact_mut(f.w).zip(cuts.iter_mut()) {
         xs.sort_unstable();
-        for pair in xs.chunks_exact(2) {
+        for pair in xs.as_chunks::<2>().0 {
             if pair[0] < pair[1] {
                 line[pair[0]..pair[1]].fill(value);
                 any = true
@@ -284,7 +288,7 @@ pub fn analyze(
         .iter()
         .zip(&f.gray)
         .zip(&mut target)
-        .zip(overlay.chunks_exact_mut(3))
+        .zip(overlay.as_chunks_mut::<3>().0.iter_mut())
     {
         if ok == 0 {
             for channel in rgb {

@@ -5,7 +5,7 @@ use crate::{
 
 fn stripe() -> Frame {
     let mut gray = vec![30000; 80 * 51];
-    for row in gray.chunks_exact_mut(80) {
+    for row in gray.as_chunks_mut::<80>().0 {
         row[30..50].fill(30008);
     }
     Frame {
@@ -82,4 +82,113 @@ fn corner_connection_and_annotation() {
         analyze(&f, &r, Some(&mask)).unwrap().stats.components,
         vec![(2, true)]
     );
+}
+
+fn field(w: usize, h: usize) -> Frame {
+    Frame {
+        w,
+        h,
+        bits: 8,
+        gray: vec![80; w * h],
+        rgb: vec![80; 3 * w * h],
+    }
+}
+fn paint(f: &mut Frame, ys: std::ops::Range<usize>, xs: std::ops::Range<usize>, v: u16) {
+    for y in ys {
+        f.gray[y * f.w + xs.start..y * f.w + xs.end].fill(v);
+    }
+}
+#[test]
+fn separator_priority_and_order() {
+    for color in [0, 255] {
+        let mut f = field(490, 460);
+        paint(&mut f, 210..215, 0..490, color);
+        paint(&mut f, 0..460, 233..245, color);
+        assert_eq!(
+            f.split(),
+            vec![
+                [0, 210, 0, 233],
+                [0, 210, 245, 490],
+                [215, 460, 0, 233],
+                [215, 460, 245, 490]
+            ]
+        );
+    }
+}
+#[test]
+fn dark_gutters_can_form_three_columns() {
+    let mut f = field(750, 250);
+    paint(&mut f, 0..250, 240..242, 0);
+    paint(&mut f, 0..250, 500..503, 0);
+    assert_eq!(
+        f.split(),
+        vec![[0, 250, 0, 240], [0, 250, 242, 500], [0, 250, 503, 750]]
+    );
+    let mut f = field(500, 300);
+    paint(&mut f, 0..300, 240..241, 0);
+    assert_eq!(f.split(), [f.bounds()]);
+}
+#[test]
+fn asymmetric_rising_edge_has_known_crossing() {
+    let mut f = field(240, 220);
+    paint(&mut f, 150..167, 60..160, 240);
+    paint(&mut f, 150..167, 59..60, 120);
+    let b = f.bar().unwrap();
+    // Halfway from 80 to 240 is 160. The rising edge reaches it one third
+    // of the way from 120 to 240, independent of the number of averaged rows.
+    assert_eq!(b.row, 150);
+    assert!((b.corrected.left - (59. + 1. / 3.)).abs() < 1e-12);
+    assert!((b.legacy.left - (59. + 2. / 3.)).abs() < 1e-12);
+    assert_eq!(b.corrected.right, 159.5);
+    assert!((b.scale(20., false).unwrap() - 20. / (100. + 1. / 6.)).abs() < 1e-14);
+    for v in [0., -1., f64::NAN, f64::INFINITY] {
+        assert!(b.scale(v, false).is_none());
+    }
+}
+#[test]
+fn longer_bar_beats_first_and_ties_keep_first() {
+    let mut f = field(500, 260);
+    paint(&mut f, 155..156, 300..380, 250);
+    paint(&mut f, 156..170, 300..420, 250);
+    let b = f.bar().unwrap();
+    assert_eq!(b.row, 156);
+    // The first short row also contributes to the peak. At the right edge
+    // only 14 rows are bright, so the falling crossing shifts by 1/28 px.
+    assert!((b.corrected.width_px - (120. - 1. / 28.)).abs() < 1e-12);
+    let m = b.mask(&f, false);
+    assert_eq!(m[40 * 500], 1);
+    assert_eq!(m[41 * 500], 0);
+    assert_eq!(m[81 * 500 + 259], 1);
+    assert_eq!(m[186 * 500 + 259], 0);
+}
+#[test]
+fn missing_clipped_short_or_weak_bars_are_rejected() {
+    for (a, b, v) in [
+        (0, 100, 250),
+        (180, 280, 250),
+        (100, 179, 255),
+        (100, 200, 232),
+    ] {
+        let mut f = field(280, 220);
+        paint(&mut f, 150..167, a..b, v);
+        assert!(f.bar().is_none());
+    }
+    let mut f = field(280, 220);
+    paint(&mut f, 150..151, 100..200, 250);
+    assert!(f.bar().is_none());
+}
+#[test]
+fn detection_keeps_native_depth() {
+    let mut f = field(240, 220);
+    f.bits = 16;
+    f.gray.fill(30000);
+    for y in 150..167 {
+        f.rgb[3 * (y * 240 + 60)..3 * (y * 240 + 160)].fill(255);
+        f.gray[y * 240 + 60..y * 240 + 160].fill(30008);
+    }
+    assert_eq!(f.bar().unwrap().corrected.width_px, 100.);
+    let crop = f.crop([140, 155, 55, 70]);
+    assert_eq!(crop.bits, 16);
+    assert_eq!(crop.gray[0], 30000);
+    assert_eq!(crop.gray[150 + 5], 30008);
 }

@@ -63,3 +63,37 @@ pub fn run(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
     fs::write(dir.join("out.json"), serde_json::to_vec(&rows)?)?;
     Ok(())
 }
+
+pub fn panels(file: &Path, dir: &Path, um: f64) -> Result<(), Box<dyn std::error::Error>> {
+    let source = Frame::load(file)?;
+    let mut rows = vec![];
+    for (i, bounds) in source.split().into_iter().enumerate() {
+        let f = source.crop(bounds);
+        let bar = f.bar();
+        f.save_png(&dir.join(format!("{i}.png")))?;
+        fs::write(dir.join(format!("{i}.rgb")), &f.rgb)?;
+        let gray: Vec<_> = f.gray.iter().flat_map(|v| v.to_le_bytes()).collect();
+        fs::write(dir.join(format!("{i}.gray")), gray)?;
+        let mut modes = vec![];
+        if let Some(b) = bar {
+            for legacy in [false, true] {
+                let mask = b.mask(&f, legacy);
+                let scale = b.scale(um, legacy).ok_or("bad scale")?;
+                let region = Region {
+                    scale: Some(scale),
+                    ..Default::default()
+                };
+                let result = analyze(&f, &region, Some(&mask)).ok();
+                let prefix = format!("{i}.{}", legacy as usize);
+                fs::write(dir.join(format!("{prefix}.mask")), mask)?;
+                if let Some(r) = &result {
+                    fs::write(dir.join(format!("{prefix}.target")), &r.target)?;
+                }
+                modes.push(serde_json::json!({"scale":scale,"stats":result.map(|r|r.stats)}));
+            }
+        }
+        rows.push(serde_json::json!({"bounds":bounds,"bar":bar,"modes":modes}));
+    }
+    fs::write(dir.join("panels.json"), serde_json::to_vec(&rows)?)?;
+    Ok(())
+}
