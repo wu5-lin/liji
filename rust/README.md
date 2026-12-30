@@ -1,4 +1,4 @@
-# Liji Next v0.8.0
+# Liji Next v0.9.0
 
 An offline Windows, macOS and Linux preview for calibrated microscopy, particle analysis, reversible edits and multi-field comparison. The new Cargo workspace is independent of the Python desktop app and the earlier Rust Lab experiments. The installer uses a separate application directory. Windows builds are unsigned. macOS bundles have a local ad hoc signature and are not notarized.
 
@@ -8,6 +8,14 @@ An offline Windows, macOS and Linux preview for calibrated microscopy, particle 
 2. 检查金色标尺端点，输入标尺的实际长度（µm），点击确认。也可直接填写 µm/px。复核旧测量时按需要启用旧版插值。人工取点、仪器标定和样品制备误差需另行验证。
 3. 在“图像测量”中切换 ROI 与几何或颗粒与粒径。颗粒模式分析当前整个视野。识别后可剔除、合并、切分、补画、重画。Ctrl+Z 撤销，Esc 取消取点。粒径为等效圆直径。
 4. “批量与对比”按组名汇总勾选视野。合并统计按颗粒数加权，D10、D50、D90 按数量分位数线性插值。多个视野不等价于独立样品重复。可导出 CSV、JSON、3600 像素宽 PNG 和 SVG。
+
+## v0.9.0 标注与质量核查
+
+- 识别颗粒后，点「标注编辑器 / 算法对比 / 质量评价」。在原图上独立绘制前景、全轮廓或接触界，拖动笔刷或橡皮，半径 0 为单像素。支持撤销、重做、同尺寸 8 位二值 PNG 导入和另存。三层掩膜随 .lijn 保存，重开后需重新确认，笔画历史仅保留在会话中。请另存新版项目，避免旧程序忽略新字段。
+- 仅在整个有效视野已完成独立标注后勾选确认。未画区域视为阴性。标尺屏蔽区按当前设置从两侧同时去除。可验证当前修正结果或比较两种自动算法。Dice、IoU 为严格像素重合，边界精确率、召回率与 F1 使用所选像素容差。空分母显示横线。历史算法输出仅用于回归核查。
+- 同参数对比强制开启分离，分别运行标准分水岭和晶界增强，保留当前编辑结果。点击任一图定位，顶部同步缩放。检查触边数、保留数、D50 与数量差。无完整参考时不计算参考评分。质量报告包含 quality.json、两张原尺寸叠加图及确认过的参考。粒子数增多可能来自过分割。
+- 在颗粒修正区选「移界」，先点接收晶粒，再点相邻晶粒，沿共享边界圈出局部区域后按 Enter。仅转移第二个晶粒在选区内的像素，双方均需保持八连通。前景不变，尺寸筛选可能改变入选数。Ctrl+Z 撤销。
+- The annotation studio stores three independent binary masks per field. Review the full valid field before scoring. Compare both unedited algorithms at the same calibration and inspect sensitivity separately from agreement with an independent reference.
 
 ## v0.8.0 晶界、连续扫描与标注核验
 
@@ -78,7 +86,7 @@ Use the Materials panel for number-weighted grain equivalent diameters after seg
 
 ## Build and verify
 
-Use a recent stable Rust toolchain and Python 3 on the target platform. Windows x64 packaging requires NSIS 3. On macOS (Apple Silicon or Intel) extract the ZIP and open Liji Next.app. On Linux (x64 or arm64) install Noto Sans CJK, a desktop portal and OpenGL, extract the tar.gz and launch Liji-Next/liji-next. The GitHub Actions workflow lists build dependencies. Each build creates an archive and SHA256SUMS.txt under dist/liji-next/v0.8.0. Test input and reports stay local. Do not commit projects or original images.
+Use a recent stable Rust toolchain and Python 3 on the target platform. Windows x64 packaging requires NSIS 3. On macOS (Apple Silicon or Intel) extract the ZIP and open Liji Next.app. On Linux (x64 or arm64) install Noto Sans CJK, a desktop portal and OpenGL, extract the tar.gz and launch Liji-Next/liji-next. The GitHub Actions workflow lists build dependencies. Each build creates an archive and SHA256SUMS.txt under dist/liji-next/v0.9.0. Test input and reports stay local. Do not commit projects or original images.
 
 ```powershell
 cargo test --manifest-path rust/Cargo.toml --workspace --release --locked

@@ -12,8 +12,12 @@ pub(super) struct Review {
 }
 impl Lab {
     pub(super) fn validate_png(&mut self, path: &Path) -> Result<(), String> {
+        let truth = self.read_reference(path)?;
+        self.validate_mask(truth)
+    }
+    pub(super) fn read_reference(&self, path: &Path) -> Result<Vec<u8>, String> {
         let f = self.frame.as_ref().ok_or("请打开图像")?;
-        let a = self.grains.as_ref().ok_or("请先识别颗粒")?;
+
         if !self.picks.is_empty() {
             return Err("请先完成修正".into());
         }
@@ -30,10 +34,15 @@ impl Lab {
         if mask.dimensions() != (f.w as u32, f.h as u32) {
             return Err("标注尺寸不符".into());
         }
-        let mut truth = mask.into_raw();
+        let truth = mask.into_raw();
         if truth.iter().any(|&x| x != 0 && x != 255) {
             return Err("标注像素只能为 0 或 255".into());
         }
+        Ok(truth)
+    }
+    pub(super) fn validate_mask(&mut self, mut truth: Vec<u8>) -> Result<(), String> {
+        let f = self.frame.as_ref().ok_or("无图像")?;
+        let a = self.grains.as_ref().ok_or("请先识别颗粒")?;
         let reference_sha256 = format!("{:x}", Sha256::digest(&truth));
         let kind = match self.review_kind {
             1 => Target::Contour,
@@ -101,6 +110,20 @@ impl Lab {
             .inner_margin(10)
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
+                if ui
+                    .add_enabled(
+                        self.picks.is_empty(),
+                        egui::Button::new(
+                            RichText::new("标注编辑器   /   算法对比   /   质量评价")
+                                .color(Color32::WHITE),
+                        )
+                        .fill(TEAL),
+                    )
+                    .clicked()
+                {
+                    self.studio.open = true;
+                    self.studio.pair = None;
+                }
                 ui.label(RichText::new("人工标注验证").strong().color(INK));
                 let prev = (self.review_kind, self.tolerance);
                 ui.horizontal(|ui| {
@@ -156,6 +179,7 @@ impl Lab {
             });
     }
     pub(super) fn clear_review(&mut self) {
+        self.studio.pair = None;
         self.review = None;
         self.texture = None;
         self.show_errors = false;

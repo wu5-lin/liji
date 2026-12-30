@@ -14,6 +14,7 @@ pub enum Tool {
     Split,
     Add,
     Redraw,
+    Transfer,
 }
 #[derive(Serialize)]
 pub struct Change {
@@ -171,6 +172,34 @@ pub fn apply(
                 return Err("切线没有穿过颗粒");
             }
         }
+        Tool::Transfer if pts.len() >= 5 => {
+            let donor = pick(pts[1])?;
+            if donor == id {
+                return Err("请选两个不同的相邻晶粒");
+            }
+            let mut m = vec![0; labels.len()];
+            fill(f, &pts[2..], &mut m, 1).map_err(|_| "请检查局部轮廓")?;
+            let mut touches = false;
+            for (i, v) in out.iter_mut().enumerate() {
+                if m[i] == 1 && *v == donor {
+                    if blocked.is_some_and(|b| b[i] != 0) {
+                        return Err("修正进入屏蔽区");
+                    }
+                    touches |= near(i, w, h).any(|j| labels[j] == id);
+                    *v = id;
+                }
+                m[i] = if *v == id {
+                    1
+                } else if *v == donor {
+                    2
+                } else {
+                    0
+                };
+            }
+            if !touches || !connected(&m, 1, w) || !connected(&m, 2, w) {
+                return Err("选区须接触共享界，且两侧晶粒须保留并连通");
+            }
+        }
         Tool::Add | Tool::Redraw => {
             let polygon = &pts[usize::from(tool == Tool::Redraw)..];
             if polygon.len() < 3 {
@@ -254,6 +283,27 @@ mod tests {
             assert_eq!(p.area_px, 72);
         }
         let divided = a.labels.clone();
+        let patch = [
+            [8., 8.],
+            [14., 8.],
+            [9., 6.],
+            [12., 6.],
+            [12., 9.],
+            [9., 9.],
+        ];
+        assert!(apply(&f, &mut a, Tool::Transfer, &patch, Some(&[1; 480])).is_err());
+        let delta = apply(&f, &mut a, Tool::Transfer, &patch, None).unwrap();
+        assert_eq!(delta.before.len(), 6);
+        assert!(divided
+            .iter()
+            .zip(&a.labels)
+            .all(|(l, r)| (*l == 0) == (*r == 0)));
+        assert_eq!(
+            a.report.particles.iter().map(|p| p.area_px).sum::<usize>(),
+            144
+        );
+        undo(&f, &mut a, delta);
+        assert_eq!(a.labels, divided);
         let merge = apply(&f, &mut a, Tool::Merge, &[[14., 8.], [8., 8.]], None).unwrap();
         assert_eq!(a.report.particles[0].area_px, 144);
         undo(&f, &mut a, merge);

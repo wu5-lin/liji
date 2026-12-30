@@ -56,6 +56,8 @@ pub struct Field {
     pub analyzed: bool,
     pub records: Vec<Query>,
     pub edits: Vec<Edit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub annotations: Option<[Vec<u8>; 3]>,
     pub fingerprint: u32,
     pub count: usize,
     pub spacing: usize,

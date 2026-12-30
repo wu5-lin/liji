@@ -1,5 +1,12 @@
 # Liji Next
 
+## 0.9.0
+
+- Added a three-layer annotation editor with PNG interchange, undo/redo and compact project storage.
+- Added reversible polygon transfers along shared grain boundaries with connectivity checks and replay.
+- Added linked algorithm views, calibration and sampling checks, reference metrics and a JSON/PNG quality export.
+- Kept earlier projects readable and isolated the Windows installation from v0.8.
+
 ## 0.8.0
 
 - Add optional gradient-guided separation with foreground conservation, explicit annotation exclusion and candidate contact overlays. Keep the default segmentation path for reproduction.

@@ -28,6 +28,7 @@ impl Lab {
             return Err(format!("{} 尚未完成取点，请先完成或取消", self.title()));
         }
         Ok(Field {
+            annotations: self.studio.pack(),
             material: self.material.clone(),
             bounds: self.bounds,
             index: self.index,
@@ -71,6 +72,8 @@ impl Lab {
             return Err("标尺未能复现".into());
         }
 
+        let f = v.frame.as_ref().unwrap();
+        v.studio.unpack(state.annotations, f.w * f.h)?;
         v.legacy = state.legacy;
         if let Some(um) = state.bar_um {
             v.apply_bar(um)?;

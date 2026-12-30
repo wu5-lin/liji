@@ -1,7 +1,7 @@
 Unicode true
 Name "Liji Next ${VERSION}"
 OutFile "${DEST}\Liji-Next-v${VERSION}-Windows-x64-Setup.exe"
-InstallDir "$LOCALAPPDATA\Programs\Liji Next 0.8"
+InstallDir "$LOCALAPPDATA\Programs\Liji Next 0.9"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 SetCompressorDictSize 32
@@ -17,13 +17,13 @@ Section
   File "${DEST}\Liji-Next\THIRD-PARTY.txt"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   IfSilent done
-  CreateShortcut "$SMPROGRAMS\Liji Next 0.8.lnk" "$INSTDIR\Liji-Next.exe"
+  CreateShortcut "$SMPROGRAMS\Liji Next 0.9.lnk" "$INSTDIR\Liji-Next.exe"
   done:
 SectionEnd
 
 Section "Uninstall"
   IfSilent files
-  Delete "$SMPROGRAMS\Liji Next 0.8.lnk"
+  Delete "$SMPROGRAMS\Liji Next 0.9.lnk"
   files:
   Delete "$INSTDIR\Liji-Next.exe"
   Delete "$INSTDIR\LICENSE"

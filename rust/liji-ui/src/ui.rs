@@ -26,6 +26,7 @@ const TOOLS: [(&str, &str, usize); 11] = [
 ];
 #[derive(Default)]
 struct Lab {
+    studio: studio::Studio,
     review: Option<review::Review>,
     review_kind: usize,
     tolerance: usize,
@@ -370,6 +371,7 @@ impl Lab {
                 (Tool::Split, "切分"),
                 (Tool::Add, "补画"),
                 (Tool::Redraw, "重画"),
+                (Tool::Transfer, "移界"),
             ] {
                 ui.selectable_value(&mut self.mode, m, name);
             }
@@ -385,10 +387,13 @@ impl Lab {
             Tool::Merge => "依次点选两枚相邻颗粒",
             Tool::Split => "先选颗粒，再点切线两端，均须越过边缘",
             Tool::Add => "沿漏检轮廓取点，按 Enter 闭合",
+            Tool::Transfer => "点接收晶粒、相邻晶粒，再圈出要转移的局部并闭合",
             Tool::Redraw => "先选颗粒，再沿新轮廓取点并闭合",
         });
         ui.horizontal_wrapped(|ui| {
-            if matches!(self.mode, Tool::Add | Tool::Redraw) && ui.button("闭合").clicked() {
+            if matches!(self.mode, Tool::Add | Tool::Redraw | Tool::Transfer)
+                && ui.button("闭合").clicked()
+            {
                 self.correct();
             }
             if ui.button("取消取点").clicked() {
@@ -990,6 +995,11 @@ impl Lab {
                 let start = usize::from(
                     matches!(self.mode, Tool::Split | Tool::Redraw) && !self.picks.is_empty(),
                 );
+                let start = if self.mode == Tool::Transfer {
+                    self.picks.len().min(2)
+                } else {
+                    start
+                };
                 trace(&self.picks[..start], false, GOLD);
                 trace(&self.picks[start..], false, Color32::LIGHT_RED);
                 if response.clicked() && self.mode != Tool::Inspect {
@@ -1511,62 +1521,66 @@ impl Lab {
         }
     }
     fn render(&mut self, ctx: &egui::Context) {
-        if self.grain_view && !ctx.wants_keyboard_input() {
-            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-                self.picks.clear();
-            }
-            if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Z)) {
-                self.undo_grain();
-            }
-            if matches!(self.mode, Tool::Add | Tool::Redraw)
-                && ctx.input(|i| i.key_pressed(egui::Key::Enter))
-            {
-                self.correct();
-            }
-        }
-        if !self.grain_view && !ctx.wants_keyboard_input() {
-            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-                self.pending.clear()
-            }
-            if ctx.input(|i| i.key_pressed(egui::Key::Enter)) && TOOLS[self.tool].2 == 0 {
-                self.complete()
-            }
-            if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Z)) {
-                self.undo()
-            }
-        }
-        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                if let Some(f) = &self.frame {
-                    ui.label(format!("{} × {}   {} bit", f.w, f.h, f.bits));
-                    ui.separator();
+        if self.studio.open {
+            self.studio_panel(ctx)
+        } else {
+            if self.grain_view && !ctx.wants_keyboard_input() {
+                if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    self.picks.clear();
                 }
-                ui.label(&self.note);
-            });
-        });
-        egui::SidePanel::right("measure")
-            .exact_width(if self.materials_open || self.grain_view {
-                394.
-            } else {
-                342.
-            })
-            .frame(egui::Frame::new().inner_margin(16).fill(Color32::WHITE))
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.add_enabled_ui(self.frame.is_some(), |ui| self.controls(ui));
+                if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Z)) {
+                    self.undo_grain();
+                }
+                if matches!(self.mode, Tool::Add | Tool::Redraw | Tool::Transfer)
+                    && ctx.input(|i| i.key_pressed(egui::Key::Enter))
+                {
+                    self.correct();
+                }
+            }
+            if !self.grain_view && !ctx.wants_keyboard_input() {
+                if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    self.pending.clear()
+                }
+                if ctx.input(|i| i.key_pressed(egui::Key::Enter)) && TOOLS[self.tool].2 == 0 {
+                    self.complete()
+                }
+                if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Z)) {
+                    self.undo()
+                }
+            }
+            egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    if let Some(f) = &self.frame {
+                        ui.label(format!("{} × {}   {} bit", f.w, f.h, f.bits));
+                        ui.separator();
+                    }
+                    ui.label(&self.note);
                 });
             });
-        egui::CentralPanel::default()
-            .frame(
-                egui::Frame::new()
-                    .inner_margin(12)
-                    .fill(if self.frame.is_some() {
-                        Color32::from_rgb(29, 44, 58)
-                    } else {
-                        Color32::from_rgb(237, 244, 249)
-                    }),
-            )
-            .show(ctx, |ui| self.canvas(ui));
+            egui::SidePanel::right("measure")
+                .exact_width(if self.materials_open || self.grain_view {
+                    394.
+                } else {
+                    342.
+                })
+                .frame(egui::Frame::new().inner_margin(16).fill(Color32::WHITE))
+                .show(ctx, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        ui.add_enabled_ui(self.frame.is_some(), |ui| self.controls(ui));
+                    });
+                });
+            egui::CentralPanel::default()
+                .frame(
+                    egui::Frame::new()
+                        .inner_margin(12)
+                        .fill(if self.frame.is_some() {
+                            Color32::from_rgb(29, 44, 58)
+                        } else {
+                            Color32::from_rgb(237, 244, 249)
+                        }),
+                )
+                .show(ctx, |ui| self.canvas(ui));
+        }
         if let Some(dir) = &self.smoke {
             let dir = dir.clone();
             self.ticks += 1;
@@ -1615,6 +1629,9 @@ impl Lab {
                         7
                     };
                     self.save_materials(&dir).unwrap();
+                    if dir.join("studio.flag").exists() {
+                        self.smoke_studio(&dir).unwrap();
+                    }
                 }
             }
             if dir.join("materials.flag").exists() {
@@ -1818,4 +1835,5 @@ mod legacy;
 mod materials;
 mod review;
 mod session;
+mod studio;
 mod worker;

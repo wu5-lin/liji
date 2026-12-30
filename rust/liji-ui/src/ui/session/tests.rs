@@ -227,6 +227,17 @@ fn replay_and_undo_shapes() {
     let initial = v.grains.as_ref().unwrap().labels.clone();
     for (tool, pts) in [
         (Tool::Split, vec![[55., 30.], [60., 5.], [60., 75.]]),
+        (
+            Tool::Transfer,
+            vec![
+                [55., 30.],
+                [68., 30.],
+                [58., 28.],
+                [62., 28.],
+                [62., 32.],
+                [58., 32.],
+            ],
+        ),
         (Tool::Merge, vec![[55., 30.], [68., 30.]]),
         (
             Tool::Redraw,
@@ -246,12 +257,12 @@ fn replay_and_undo_shapes() {
     ws.save_project(&path).unwrap();
     let mut other = Workspace::default();
     other.recover(&path).unwrap();
-    assert_eq!(other.views[0].changes.len(), 4);
+    assert_eq!(other.views[0].changes.len(), 5);
     assert!(
         other.views[0].grains.as_ref().unwrap().labels
             == ws.views[0].grains.as_ref().unwrap().labels
     );
-    for _ in 0..4 {
+    for _ in 0..5 {
         other.views[0].undo_grain();
     }
     assert!(other.views[0].grains.as_ref().unwrap().labels == initial);
