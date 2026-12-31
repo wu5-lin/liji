@@ -1,5 +1,14 @@
 # Liji Next
 
+## Liji Next 1.1.0 · 形貌与局部分析 / Morphology and local analysis
+
+- 颗粒识别后打开「形貌明细表」。在查看模式点图选行，点击表格行定位颗粒。新增费雷特径、周长、长宽比、圆形度、实心度、偏心率、方向及等效椭圆轴长。
+- 在 ROI 页分析矩形或多边形，保存当前 ROI 后绘制下一区域，点「刷新对比」。每个视野最多保存 32 个选区。各区独立计算阈值与面积率，颗粒统计沿用整图标签，可按质心或完整颗粒计数。重叠选区会重复统计。
+- 在材料页确认目标为孔隙后查看完整孔径分布。连续膜厚扫描增加样本标准差、变异系数、极差和极值位置。材料报告增加 CSV 和 JSON 数据。
+- 全程离线，无需 API。旧项目请另存副本，旧软件不能保留新增选区。
+
+Select a particle in Inspect mode or click a morphology row to locate it. Pin up to 32 regions per field for local thresholding and area fractions. Count existing field particles by centroid or full containment. Overlapping regions count independently. Confirm the pore phase to see complete pore diameters. Film profiles now include sample SD, CV, range and extrema positions. Save project copies before opening them in older versions.
+
 ## 1.0.0 · 2026-12-31
 
 First stable Rust desktop release for Windows x64, macOS and Linux (x64 and arm64). The installer uses a separate directory. The analysis algorithms and project format are unchanged from RC1.

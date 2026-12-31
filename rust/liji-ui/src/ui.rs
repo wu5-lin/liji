@@ -33,6 +33,13 @@ const TOOLS: [(&str, &str, usize); 11] = [
 ];
 #[derive(Default)]
 struct Lab {
+    regions: Vec<liji_project::SavedRoi>,
+    local_rows: Vec<quantitative::Local>,
+    complete_only: bool,
+    selected_particle: Option<usize>,
+    locate: bool,
+    reveal: bool,
+    table_open: bool,
     checks: liji_project::Checks,
     check_input: quality::Inputs,
     roi_history: Vec<Region>,
@@ -148,6 +155,7 @@ impl Lab {
         }
     }
     fn invalidate(&mut self) {
+        self.local_rows.clear();
         if self.changes.is_empty()
             && self
                 .grains
@@ -158,6 +166,8 @@ impl Lab {
             self.grains = None;
             self.clear_review();
             self.material.grains = false;
+            self.selected_particle = None;
+            self.local_rows.clear();
         }
         self.result = None;
         self.material.pores = false;
@@ -324,6 +334,8 @@ impl Lab {
         self.grains = Some(result);
         self.original = false;
         self.material.grains = false;
+        self.selected_particle = None;
+        self.local_rows.clear();
         self.note = if self.settings.geodesic {
             "候选晶界需复核 · 橙色接触界，青色外缘"
         } else {
@@ -345,6 +357,8 @@ impl Lab {
                     self.review = None;
                     self.show_errors = false;
                     self.material.grains = false;
+                    self.selected_particle = None;
+                    self.local_rows.clear();
                     self.texture = None;
                     self.original = false;
                     bi_format!(
@@ -367,6 +381,8 @@ impl Lab {
             self.review = None;
             self.show_errors = false;
             self.material.grains = false;
+            self.selected_particle = None;
+            self.local_rows.clear();
             self.texture = None;
             self.note = "已撤销上一步修正".into();
         }
@@ -497,6 +513,8 @@ impl Lab {
                 self.grains = None;
                 self.clear_review();
                 self.material.grains = false;
+                self.selected_particle = None;
+                self.local_rows.clear();
                 self.texture = None;
                 self.note = t("参数已更改，请重新识别").into();
             }
@@ -514,6 +532,13 @@ impl Lab {
             }
         });
         if self.grains.is_some() {
+            ui.toggle_value(
+                &mut self.table_open,
+                lang(
+                    "形貌明细表 · 点击颗粒定位",
+                    "Morphology table · click to locate",
+                ),
+            );
             self.review_controls(ui);
             self.edit_controls(ui);
         }
@@ -669,6 +694,8 @@ impl Lab {
                     self.grains = None;
                     self.clear_review();
                     self.material.grains = false;
+                    self.selected_particle = None;
+                    self.local_rows.clear();
                     self.picks.clear();
                 }
                 if !self.grain_view
@@ -828,6 +855,7 @@ impl Lab {
                 self.note = e.into()
             }
         }
+        self.local_controls(ui);
         if let Some(r) = &self.result {
             let s = &r.stats;
             ui.label(
@@ -1069,6 +1097,34 @@ impl Lab {
             }
             trace(&self.pending, false, Color32::WHITE);
             if self.grain_view {
+                if let Some(p) = self
+                    .selected_particle
+                    .and_then(|k| self.grains.as_ref()?.report.particles.get(k))
+                {
+                    let [x, y] = p.center_xy;
+                    let center = pos([x + 0.5, y + 0.5]);
+                    if self.locate {
+                        ui.scroll_to_rect(
+                            egui::Rect::from_center_size(center, Vec2::splat(8.)),
+                            Some(egui::Align::Center),
+                        );
+                        self.locate = false;
+                    }
+                    let radius = (p.shape.max_feret_um / self.grains.as_ref().unwrap().report.scale)
+                        as f32
+                        * draw.x
+                        / size.x
+                        * 0.55
+                        + 4.;
+                    painter.circle_stroke(center, radius, Stroke::new(2_f32, GOLD));
+                    painter.text(
+                        center + Vec2::new(0., -radius),
+                        egui::Align2::CENTER_BOTTOM,
+                        format!("#{}", p.mask_index),
+                        egui::FontId::proportional(15.),
+                        GOLD,
+                    );
+                }
                 let start = usize::from(
                     matches!(self.mode, Tool::Split | Tool::Redraw) && !self.picks.is_empty(),
                 );
@@ -1098,6 +1154,12 @@ impl Lab {
                     if id > 0 {
                         if let Ok(k) = list.binary_search_by_key(&(id - 1), |p| p.mask_index) {
                             let p = &list[k];
+                            if response.clicked() && self.mode == Tool::Inspect {
+                                self.selected_particle = Some(k);
+                                self.reveal = true;
+                                self.table_open = true;
+                                ui.ctx().request_repaint();
+                            }
                             response.on_hover_text(format!(
                                 "ID {}  ·  {:.6} µm  ·  {} px²",
                                 id - 1,
@@ -1686,6 +1748,9 @@ impl Lab {
                 });
             });
             self.measurements_bar(ctx);
+            if self.grain_view && self.table_open {
+                self.morphology_table(ctx);
+            }
             egui::SidePanel::right("measure")
                 .default_width(374.)
                 .width_range(330.0..=485.)
@@ -1755,6 +1820,13 @@ impl Lab {
                     } else {
                         7
                     };
+                    if dir.join("table.flag").exists() {
+                        self.table_open = true;
+                        self.grain_view = true;
+                        self.materials_open = false;
+                        self.selected_particle = Some(0);
+                        self.reveal = true;
+                    }
                     self.save_materials(&dir).unwrap();
                     if dir.join("studio.flag").exists() {
                         self.smoke_studio(&dir).unwrap();
@@ -1968,6 +2040,7 @@ mod batch;
 mod legacy;
 mod materials;
 mod quality;
+mod quantitative;
 mod review;
 mod session;
 mod studio;

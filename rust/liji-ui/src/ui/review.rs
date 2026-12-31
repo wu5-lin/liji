@@ -192,6 +192,8 @@ impl Lab {
             });
     }
     pub(super) fn clear_review(&mut self) {
+        self.selected_particle = None;
+        self.local_rows.clear();
         self.studio.pair = None;
         self.review = None;
         self.texture = None;

@@ -50,6 +50,7 @@ impl Lab {
             detected: self.bar.is_some(),
             show_bar: self.show_bar,
             region: self.region.clone(),
+            regions: self.regions.clone(),
             auto: self.auto,
             level: self.level.clone(),
             mask: self.mask,
@@ -111,6 +112,7 @@ impl Lab {
         v.auto = state.auto;
         v.level = state.level;
         v.region = state.region;
+        v.regions = state.regions;
         v.count = state.count;
         v.spacing = state.spacing;
         v.zoom = state.zoom;

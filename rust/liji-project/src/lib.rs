@@ -59,8 +59,17 @@ impl Checks {
         Ok(())
     }
 }
+#[derive(Clone, Serialize, Deserialize)]
+pub struct SavedRoi {
+    pub region: Region,
+    pub mask: bool,
+    pub complete_only: bool,
+    pub pores: bool,
+}
 #[derive(Serialize, Deserialize)]
 pub struct Field {
+    #[serde(default)]
+    pub regions: Vec<SavedRoi>,
     #[serde(default)]
     pub tool: usize,
     #[serde(default)]
@@ -192,6 +201,10 @@ impl Document {
                     || (!v.analyzed && !v.edits.is_empty())
                     || (v.analyzed && v.scale.is_none())
                     || v.edits.len() > 4096
+                    || v.regions.len() > 32
+                    || v.regions.iter().any(|s| {
+                        s.region.points.len() < 3 || s.region.exclusions.iter().any(|p| p.len() < 3)
+                    })
                     || v.region.exclusions.iter().any(|p| p.len() < 3)
                     || v.records
                         .iter()

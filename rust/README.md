@@ -1,6 +1,15 @@
-# Liji Next v1.0.0
+# Liji Next v1.1.0
 
 An offline Windows, macOS and Linux application for calibrated microscopy, particle analysis, reversible edits and multi-field comparison. The new Cargo workspace is independent of the Python desktop app and the earlier Rust Lab experiments. The installer uses a separate application directory. Windows builds are unsigned. macOS bundles have a local ad hoc signature and are not notarized.
+
+## v1.1.0 定量分析 / Quantitative analysis
+
+- 在颗粒页识别后打开形貌明细表。查看模式下点击颗粒跳转到对应行，点击行用金色圆圈定位质心。编号对应 CSV 的 mask_index，NPZ 标签比编号大 1。导出材料报告获取 morphology.csv，批量结果的 field-*.csv 同样含形貌列。
+- 每个像素按单位正方形处理。最大和最小费雷特径取凸包最大点距与最小投影宽度。周长为外露像素边长之和，含孔洞，斜边有阶梯偏差。圆形度为 4πA/P²，实心度为面积与凸包面积之比。等效椭圆长短轴为二阶中心矩特征值平方根的四倍，含像素内方差 1/12。长宽比取长轴除以短轴，偏心率为 √(1−短轴²/长轴²)。方向自图像水平向右顺时针计算，范围 [0,180) 度，各向同性时留空。形貌方向不能代表晶体学取向。
+- 在 ROI 页绘制矩形或多边形，设置排除框、极性和阈值，分析后保存当前 ROI。每个视野最多 32 个，保存在 .lijn。点刷新对比重新计算，载入可复核原位置。每个区域独立计算阈值、面积率和孔径。颗粒统计沿用整图识别与手动修正，默认按质心最近像素计入。完整模式排除接触图像边缘或部分落在无效区的颗粒。重叠区域各自统计。密度分母为有效面积。报告含 regions.csv 和 regions.json，按当前标定重算。
+- 核实孔隙相后，面积率包含边界目标，等效孔径仅统计完整连通域。pores.csv 的 ROI 0 是当前选区，1 起为保存顺序。每区按自身最大孔径等分 10 组，末组含上限。无完整孔时不解释分位数。连续扫描的 uniformity.csv 含有效数、均值、样本 SD、CV = 100 × SD / 均值、极差和极值首次出现的位置。缺测不补零，少于两条有效线时 SD 和 CV 留空。
+- Run segmentation before using the linked table in Inspect mode. Select a row to locate the centroid. Feret diameters use the convex hull of pixel squares. Exposed-edge perimeter includes holes and is grid dependent. Principal axes use area moments including within-pixel variance. Clockwise image angles start at the positive x-axis and are omitted for isotropic shapes.
+- Analyze and pin up to 32 rectangles or polygons per field. Compare recalculates local fractions and confirmed pore sizes. Particle membership uses existing field labels by centroid or whole containment. Overlaps count independently. Pore histograms exclude truncated objects and use ten equal bins per region. ROI 0 denotes the active region. Film CV uses sample SD and valid positions only. Keep older projects and save a new copy before migration.
 
 ## v1.0.0 正式版 / Stable release
 
@@ -86,7 +95,7 @@ Use the Materials panel for number-weighted grain equivalent diameters after seg
 
 ## 批处理与科研报告
 
-选择“批量与对比”，勾选已标定视野，确认组名后开始批量识别。程序按设备可用并行度运行至多三个任务，超过四百万像素的视野单独计算。“停止剩余任务”会取消排队任务，运行中的视野完成后保留结果。单图操作、项目打开与报告输出仍为同步。
+选择“批量与对比”，勾选已标定视野，确认组名后开始批量识别。程序按设备可用并行度运行至多四个任务，超过四百万像素的视野单独计算。“停止剩余任务”会取消排队任务，运行中的视野完成后保留结果。单图操作、项目打开与报告输出仍为同步。
 
 “导出报告、图表与数据”会生成 report.html。用浏览器打开，可打印或另存 PDF。请将整份文件夹一起移动，图表和数据使用相对链接。报告含原文件名、分组及实验数据，分享前请核对。分组按颗粒汇总，请勿将同一样品的不同视野直接当成独立实验重复。
 
@@ -110,7 +119,7 @@ Use the Materials panel for number-weighted grain equivalent diameters after seg
 
 ## Build and verify
 
-Use a recent stable Rust toolchain and Python 3 on the target platform. Windows x64 packaging requires NSIS 3. On macOS (Apple Silicon or Intel) extract the ZIP and open Liji Next.app. On Linux (x64 or arm64) install Noto Sans CJK, a desktop portal and OpenGL, extract the tar.gz and launch Liji-Next/liji-next. The GitHub Actions workflow lists build dependencies. Each build creates an archive and SHA256SUMS.txt under dist/liji-next/v1.0.0. Test input and reports stay local. Do not commit projects or original images.
+Use a recent stable Rust toolchain and Python 3 on the target platform. Windows x64 packaging requires NSIS 3. On macOS (Apple Silicon or Intel) extract the ZIP and open Liji Next.app. On Linux (x64 or arm64) install Noto Sans CJK, a desktop portal and OpenGL, extract the tar.gz and launch Liji-Next/liji-next. The GitHub Actions workflow lists build dependencies. Each build creates an archive and SHA256SUMS.txt under dist/liji-next/v1.1.0. Test input and reports stay local. Do not commit projects or original images.
 
 ```powershell
 cargo test --manifest-path rust/Cargo.toml --workspace --release --locked

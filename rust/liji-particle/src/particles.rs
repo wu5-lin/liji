@@ -37,6 +37,9 @@ impl Default for Settings {
 }
 #[derive(Serialize)]
 pub struct Particle {
+    // Derived metrics stay outside the v1.0 project fingerprint.
+    #[serde(skip)]
+    pub shape: crate::shape::Shape,
     pub mask_index: usize,
     pub area_px: usize,
     pub diameter_um: f64,
@@ -430,6 +433,7 @@ pub fn measure(
         let bin = ((d - s.min_um) / (s.max_um - s.min_um) * 10.) as usize;
         histogram[bin.min(9)] += 1;
         particles.push(Particle {
+            shape: Default::default(),
             mask_index: id - 1,
             area_px: a.n,
             diameter_um: d,
@@ -438,6 +442,42 @@ pub fn measure(
             touches_border: a.border,
         });
     }
+
+    let mut index = vec![usize::MAX; total + 1];
+    let mut outlines = Vec::with_capacity(particles.len());
+    for (k, p) in particles.iter().enumerate() {
+        index[p.mask_index + 1] = k;
+        outlines.push(crate::shape::Outline::default());
+    }
+    for (i, &id) in labels.iter().enumerate() {
+        let k = index[id as usize];
+        if k == usize::MAX {
+            continue;
+        }
+        let x = i % f.w;
+        outlines[k].add(
+            x,
+            i / f.w,
+            x == 0 || labels[i - 1] != id,
+            x + 1 == f.w || labels[i + 1] != id,
+            i < f.w || labels[i - f.w] != id,
+        );
+    }
+    for (p, o) in particles.iter_mut().zip(outlines) {
+        let a = &sums[p.mask_index + 1];
+        let [x, y] = p.center_xy;
+        let n = a.n as f64;
+        p.shape = o.measure(
+            n,
+            scale,
+            a.xx / n - x * x,
+            a.yy / n - y * y,
+            a.xy / n - x * y,
+        );
+    }
+    drop(index);
+    let component_count = sums.iter().filter(|a| a.n > 0).count();
+    drop(sums);
     let mut ds: Vec<_> = particles.iter().map(|p| p.diameter_um).collect();
     ds.sort_unstable_by(f64::total_cmp);
     let mean_um = (!ds.is_empty()).then(|| ds.iter().sum::<f64>() / ds.len() as f64);
@@ -452,7 +492,7 @@ pub fn measure(
         settings: s,
         threshold,
         scale,
-        total: sums.iter().filter(|a| a.n > 0).count(),
+        total: component_count,
         particles,
         mean_um,
         d10_d50_d90_um,
@@ -485,11 +525,11 @@ impl Report {
     pub fn csv(&self, out: impl std::io::Write, panel: usize) -> std::io::Result<()> {
         use std::io::{BufWriter, Write};
         let mut writer = BufWriter::new(out);
-        writeln!(writer,"panel_index,mask_index,area_px,area_um2,equivalent_diameter_um,centroid_x_px,centroid_y_px,touches_border,um_per_px,threshold")?;
+        writeln!(writer,"panel_index,mask_index,area_px,area_um2,equivalent_diameter_um,centroid_x_px,centroid_y_px,touches_border,um_per_px,threshold,perimeter_um,max_feret_um,min_feret_um,aspect_ratio,circularity,solidity,eccentricity,angle_deg,major_um,minor_um")?;
         for p in &self.particles {
             writeln!(
                 writer,
-                "{panel},{},{},{},{},{},{},{},{},{}",
+                "{panel},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
                 p.mask_index,
                 p.area_px,
                 p.area_um2,
@@ -498,7 +538,17 @@ impl Report {
                 p.center_xy[1],
                 p.touches_border,
                 self.scale,
-                self.threshold
+                self.threshold,
+                p.shape.perimeter_um,
+                p.shape.max_feret_um,
+                p.shape.min_feret_um,
+                p.shape.aspect_ratio,
+                p.shape.circularity,
+                p.shape.solidity,
+                p.shape.eccentricity,
+                p.shape.angle_deg.map(|x| x.to_string()).unwrap_or_default(),
+                p.shape.major_um,
+                p.shape.minor_um
             )?;
         }
         writer.flush()

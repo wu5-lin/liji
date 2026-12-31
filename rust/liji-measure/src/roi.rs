@@ -170,6 +170,18 @@ pub fn analyze(
     r: &Region,
     annotation: Option<&[u8]>,
 ) -> Result<ResultMap, &'static str> {
+    compute(f, r, annotation, true)
+}
+/// Compute local masks without allocating or painting an RGB preview.
+pub fn masks(f: &Frame, r: &Region, annotation: Option<&[u8]>) -> Result<ResultMap, &'static str> {
+    compute(f, r, annotation, false)
+}
+fn compute(
+    f: &Frame,
+    r: &Region,
+    annotation: Option<&[u8]>,
+    paint: bool,
+) -> Result<ResultMap, &'static str> {
     let len = f.gray.len();
     let upper = if f.bits == 8 { 255 } else { 65535 };
     if let Some(s) = r.scale {
@@ -217,21 +229,20 @@ pub fn analyze(
     };
     let n = classify(t);
     let mut target = vec![0; len];
-    let mut overlay = f.rgb.clone();
-    for (((&ok, &v), m), rgb) in valid
-        .iter()
-        .zip(&f.gray)
-        .zip(&mut target)
-        .zip(overlay.as_chunks_mut::<3>().0.iter_mut())
-    {
+    let mut overlay = if paint { f.rgb.clone() } else { Vec::new() };
+    for (i, ((&ok, &v), m)) in valid.iter().zip(&f.gray).zip(&mut target).enumerate() {
+        *m = u8::from(ok != 0 && (v <= t) == r.dark);
+        if !paint {
+            continue;
+        }
+        let rgb = &mut overlay[3 * i..3 * i + 3];
         if ok == 0 {
-            for channel in rgb {
-                *channel /= 4
+            for c in rgb {
+                *c /= 4;
             }
-        } else if (v <= t) == r.dark {
-            *m = 1;
+        } else if *m != 0 {
             for (c, add) in rgb.iter_mut().zip([68, 452, 370]) {
-                *c = ((*c as u16 + add) / 3) as u8
+                *c = ((*c as u16 + add) / 3) as u8;
             }
         }
     }

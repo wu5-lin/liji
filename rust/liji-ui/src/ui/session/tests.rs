@@ -766,3 +766,131 @@ fn cache_tracks_exact_values_and_english_report_preserves_names() {
     w.views[0].included = false;
     w.check_cached(false);
 }
+
+#[test]
+fn saved_regions_boundary_pores_and_profile_export() {
+    let d = Scratch::new();
+    let mut w = basic(8);
+    let v = &mut w.views[0];
+    v.measure_grains().unwrap();
+    let mut region = v.region.clone();
+    region.exclusions.clear();
+    for (right, complete_only) in [(100., true), (65., false), (65., true)] {
+        region.points = vec![[10., 10.], [right, 10.], [right, 70.], [10., 70.]];
+        v.regions.push(store::SavedRoi {
+            region: region.clone(),
+            mask: false,
+            pores: true,
+            complete_only,
+        });
+    }
+    let p = d.0.join("local.lijn");
+    w.save_project(&p).unwrap();
+    let mut next = Workspace::default();
+    next.recover(&p).unwrap();
+    let v = &next.views[0];
+    let out = v.save_materials(&d.0).unwrap();
+    let data: serde_json::Value =
+        serde_json::from_slice(&fs::read(out.join("regions.json")).unwrap()).unwrap();
+    assert_eq!(
+        fs::read_to_string(out.join("regions.csv"))
+            .unwrap()
+            .lines()
+            .count(),
+        4
+    );
+    let rows = data["regions"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0]["pores"]["complete"], 1);
+    assert_eq!(rows[0]["pores"]["bins"][9], 1);
+    let diameter = rows[0]["pores"]["diameters"][0].as_f64().unwrap();
+    assert!(
+        (diameter - 2. * (1600. / std::f64::consts::PI).sqrt() * v.calibration().unwrap().unwrap())
+            .abs()
+            < 1e-12
+    );
+    assert_eq!(rows[1]["pores"]["truncated"], 1);
+    assert_eq!(rows[1]["pores"]["complete"], 0);
+    assert_eq!(rows[1]["particle_ids"].as_array().unwrap().len(), 1);
+    assert_eq!(rows[2]["particle_ids"].as_array().unwrap().len(), 0);
+    let csv = fs::read_to_string(out.join("morphology.csv")).unwrap();
+    assert!(csv.lines().all(|line| line.split(',').count() == 20));
+    let folder = d.0.join("variation");
+    fs::create_dir(&folder).unwrap();
+    v.quantitative_export(
+        &folder,
+        &[
+            (1, 0.5, vec![Some(2.), None, Some(4.), Some(6.)]),
+            (2, 1., vec![Some(2.)]),
+        ],
+    )
+    .unwrap();
+    let text = fs::read_to_string(folder.join("uniformity.csv")).unwrap();
+    assert!(text.contains("1,um,3,4,4,2,50,2,0,6,1.5,4"));
+    assert!(text.contains("2,um,1,1,2,,,"));
+}
+#[test]
+#[ignore = "local SEM image"]
+fn real_regions_partition() {
+    let d = Scratch::new();
+    let mut w = Workspace {
+        views: vec![Lab::empty()],
+        common: std::env::var("LAB_TEST_UM").unwrap(),
+        ..Default::default()
+    };
+    w.open(std::env::var_os("LAB_TEST_IMAGE").unwrap().into());
+    w.assign_length().unwrap();
+    let mut count = 0;
+    for v in w.views.iter_mut().filter(|v| v.included) {
+        v.measure_grains().unwrap();
+        let f = v.frame.as_ref().unwrap();
+        let (width, height) = (f.w as f64, f.h as f64);
+        let mid = (width / 2.).floor();
+        for (a, b) in [(0., mid), (mid, width)] {
+            let region = Region {
+                points: vec![[a, 0.], [b, 0.], [b, height], [a, height]],
+                ..Default::default()
+            };
+            v.regions.push(store::SavedRoi {
+                region,
+                mask: false,
+                pores: false,
+                complete_only: false,
+            });
+        }
+        let out = v.save_materials(&d.0).unwrap();
+        let data: serde_json::Value =
+            serde_json::from_slice(&fs::read(out.join("regions.json")).unwrap()).unwrap();
+        let mut ids: Vec<_> = data["regions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|r| {
+                r["particle_ids"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|x| x.as_u64().unwrap() as usize)
+            })
+            .collect();
+        ids.sort_unstable();
+        let particles = &v.grains.as_ref().unwrap().report.particles;
+        assert_eq!(
+            ids,
+            particles.iter().map(|p| p.mask_index).collect::<Vec<_>>()
+        );
+        for p in particles {
+            let m = &p.shape;
+            assert!(
+                m.min_feret_um > 0.
+                    && m.max_feret_um >= m.min_feret_um
+                    && m.solidity <= 1.
+                    && m.circularity <= 1.
+                    && m.aspect_ratio >= 1.
+            );
+        }
+        count += ids.len();
+    }
+    assert!(count > 0);
+    eprintln!("Verified ROI partitions and morphology for {count} particles");
+}

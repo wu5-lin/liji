@@ -144,6 +144,19 @@ impl Lab {
                     s.max,
                     q.spacing
                 ));
+                let step = q.spacing * self.calibration().ok().flatten().unwrap_or(1.);
+                let position = |v| xs.iter().position(|x| *x == Some(v)).unwrap() as f64 * step;
+                ui.label(format!(
+                    "SD {} {unit}  ·  CV {} %",
+                    fmt(s.sd),
+                    fmt(s.sd.map(|x| 100. * x / s.mean))
+                ));
+                ui.small(format!(
+                    "Δ {:.5} {unit}  ·  Min @ {:.4}  ·  Max @ {:.4} {unit}",
+                    s.max - s.min,
+                    position(s.min),
+                    position(s.max)
+                ));
                 let (rect, resp) = ui.allocate_exact_size(
                     Vec2::new(ui.available_width(), 74.),
                     egui::Sense::hover(),
@@ -260,6 +273,9 @@ impl Lab {
             });
             if let Some([lo, p, hi]) = self.phase_percent() {
                 ui.checkbox(&mut self.material.pores, t("已核实目标区域为孔隙"));
+                if self.material.pores {
+                    self.pore_panel(ui);
+                }
 
                 ui.label(
                     RichText::new(format!(
@@ -498,7 +514,12 @@ impl Lab {
                 Some(labels),
             ));
         }
-        if profiles.is_empty() && self.grains.is_none() && figures.is_empty() && lines.is_empty() {
+        if self.regions.is_empty()
+            && profiles.is_empty()
+            && self.grains.is_none()
+            && figures.is_empty()
+            && lines.is_empty()
+        {
             return Err("请先分析 ROI、识别颗粒或测量材料".into());
         }
         let doc = json!({"source":self.file.as_ref().and_then(|p|p.file_name()).map(|p|p.to_string_lossy()),"version":env!("CARGO_PKG_VERSION"),"unit":unit,"um_per_px":scale,"panel":self.index,"bounds":self.bounds,"bits":f.bits,"group":self.group,"material":self.material,"series":series,"intercepts":line_stats,"records":data,"roi":self.region,"roi_exclude_annotation":self.mask,"particle_exclude_annotation":self.grain_mask,"legacy":self.legacy,"area_percent_minus_current_plus":phase,"roi_stats":self.result.as_ref().map(|r|&r.stats),"particles":self.grains.as_ref().map(|a|&a.report),"edits":self.changes});
@@ -507,6 +528,7 @@ impl Lab {
             .find(|p| !p.exists())
             .ok_or("请选择其他目录")?;
         fs::create_dir(&dir).map_err(|e| e.to_string())?;
+        self.quantitative_export(&dir, &profiles)?;
         self.export_masks(&dir)?;
         self.export_checks(&dir)?;
         let en = english();
@@ -517,11 +539,23 @@ impl Lab {
         if self.grains.is_some() {
             html.push_str(local("<p><a href='foreground.png'>入选区域</a>　<a href='contours.png'>全部轮廓</a>　<a href='interfaces.png'>候选接触界</a>　候选边界需人工复核。</p>","<p><a href='foreground.png'>Foreground</a> · <a href='contours.png'>Contours</a> · <a href='interfaces.png'>Contact boundaries</a> · Review candidate boundaries manually.</p>"));
         }
+        html.push_str("<p><a href='regions.csv'>ROI / CSV</a> · <a href='regions.json'>ROI / JSON</a> · <a href='pores.csv'>Pores / CSV</a> · <a href='uniformity.csv'>Film CV / CSV</a></p>");
+        if self.grains.is_some() {
+            html.push_str("<p><a href='morphology.csv'>Morphology / CSV</a></p>");
+        }
         for (index, step, values) in &profiles {
             liji_export::profile(&dir, *index, *step, unit, values).map_err(|e| e.to_string())?;
             let valid = values.iter().flatten().count();
             if let Some(st) = stats(&values.iter().copied().flatten().collect::<Vec<_>>()) {
                 let [a, b, c] = st.d10_d50_d90;
+                let cv = fmt(st.sd.map(|s| s / st.mean * 100.));
+                write!(
+                    html,
+                    "<p>#{index} · SD {} {unit} · CV {cv} % · Δ {:.6} {unit}</p>",
+                    fmt(st.sd),
+                    st.max - st.min
+                )
+                .unwrap();
                 writeln!(
                     summary,
                     "profile-{index:03},{},{},{},{},{},{a},{b},{c},{unit},,,,,,",
