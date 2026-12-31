@@ -4,13 +4,23 @@
 
 [Download desktop app](https://github.com/wu5-lin/liji/releases/latest) · [简体中文](README.zh-CN.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE) · [Report an issue](https://github.com/wu5-lin/liji/issues)
 
+## Liji Next v1.0.0 · Stable Rust desktop app
+
+[Download v1.0.0](https://github.com/wu5-lin/liji/releases/tag/v1.0.0) · [User guide](rust/README.md) · [Rust changelog](rust/CHANGELOG.md)
+
+Calibrate SEM panels, measure regions and geometry, review particle and grain segmentation, trace film thickness and compare sample groups offline. Includes bilingual controls, light and dark themes and HTML reports. Choose Setup.exe or the portable ZIP on Windows x64, or the matching arm64 or x64 archive on macOS and Linux. Windows builds are unsigned and macOS builds are not notarized.
+
+Save once to enable draft recovery. Keep your originals, save imported projects as new .lijn files and verify calibration, edits and field selection.
+
+## Python v0.8.0 · Legacy guide
+
 **liji** measures particle size, local area fraction and feature width in scanning electron microscope (SEM) images on your computer. You can review particle outlines in a desktop window, process a folder from the command line, or analyze individual panels in a composite figure.
 
 For each detected particle, liji measures the diameter of a circle with the same projected area. It exports the measurements, segmentation labels and annotated images together so you can check which particles contributed to each distribution.
 
 ## Desktop app
 
-Download the [latest release](https://github.com/wu5-lin/liji/releases/latest). No separate Python installation is needed.
+Download the [Python v0.8.0 release](https://github.com/wu5-lin/liji/releases/tag/v0.8.0). No separate Python installation is needed.
 
 | Platform | Download | Launch |
 | --- | --- | --- |

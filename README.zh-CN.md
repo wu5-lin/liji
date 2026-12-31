@@ -4,11 +4,21 @@
 
 [下载桌面版](https://github.com/wu5-lin/liji/releases/latest) · [English](README.md) · [版本记录](CHANGELOG.md) · [MIT License](LICENSE) · [反馈问题](https://github.com/wu5-lin/liji/issues)
 
+## Liji Next v1.0.0 · Rust 正式版
+
+[下载正式版](https://github.com/wu5-lin/liji/releases/tag/v1.0.0) · [使用说明](rust/README.md) · [Rust 版本记录](rust/CHANGELOG.md)
+
+本地完成 SEM 拆图与标定、ROI 和几何测量、粒径与晶粒统计、膜厚、二维孔隙分析、人工标注复核及多组样品对比。支持中英文、深浅主题和离线报告。Windows x64 选 Setup.exe 或便携 ZIP，macOS 和 Linux 按 CPU 选择 arm64 或 x64。Windows 未签名，macOS 未公证。
+
+首次使用请手动保存项目以启用草稿恢复。导入旧项目后请另存为 .lijn，复核标尺、手动修正和视野选择。保留原件。
+
+## Python v0.8.0 · 旧版使用说明
+
 liji 在本地处理扫描电镜图像，支持颗粒分割、ROI 面积占比、截面测宽和几何测量。可交互标定、批量处理、剔除误检并导出论文插图。颗粒测量结果写入 CSV，分割标签保存为 NPZ。
 
 ## 下载桌面版
 
-打开 [最新正式版](https://github.com/wu5-lin/liji/releases/latest)，在页面下方的 Assets 中选择对应平台的文件，无需另装 Python。
+打开 [Python v0.8.0](https://github.com/wu5-lin/liji/releases/tag/v0.8.0)，在页面下方的 Assets 中选择对应平台的文件，无需另装 Python。
 
 | 系统 | 下载与启动 |
 |---|---|

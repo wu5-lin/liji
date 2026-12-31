@@ -1,5 +1,11 @@
 # Liji Next
 
+## 1.0.0 · 2026-12-31
+
+First stable Rust desktop release for Windows x64, macOS and Linux (x64 and arm64). The installer uses a separate directory. The analysis algorithms and project format are unchanged from RC1.
+
+首个 Rust 桌面正式版。支持 SEM 拆图与标定、ROI 与几何测量、颗粒和晶粒统计、膜厚和二维孔隙分析、人工标注复核及分组报告。请保留原始图像和旧项目，在副本中复核标尺与分割结果。
+
 ## 1.0.0-rc.1
 
 - Persist language and theme independently of projects. Localize materials and comparison HTML reports without rewriting sample names.

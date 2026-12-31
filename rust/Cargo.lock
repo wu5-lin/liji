@@ -1546,7 +1546,7 @@ dependencies = [
 
 [[package]]
 name = "liji-core"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "image",
  "serde",
@@ -1554,7 +1554,7 @@ dependencies = [
 
 [[package]]
 name = "liji-export"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "ab_glyph",
  "image",
@@ -1564,7 +1564,7 @@ dependencies = [
 
 [[package]]
 name = "liji-measure"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "liji-core",
  "serde",
@@ -1572,7 +1572,7 @@ dependencies = [
 
 [[package]]
 name = "liji-particle"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "liji-measure",
  "serde",
@@ -1580,7 +1580,7 @@ dependencies = [
 
 [[package]]
 name = "liji-project"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "crc32fast",
  "liji-core",
@@ -1592,14 +1592,14 @@ dependencies = [
 
 [[package]]
 name = "liji-report"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "liji-ui"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "eframe",
  "image",

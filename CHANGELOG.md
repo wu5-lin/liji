@@ -1,5 +1,9 @@
 # Liji releases · 版本记录
 
+[Liji Next v1.0.0 · Rust 版本记录 / Rust changelog](rust/CHANGELOG.md)
+
+**Python 版历史 / Python release history**
+
 ## v0.8.0 · 2026-12-29
 
 ### 批量分析模板与样品对比
