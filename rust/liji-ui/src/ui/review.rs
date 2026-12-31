@@ -25,7 +25,12 @@ impl Lab {
         if reader.format() != Some(image::ImageFormat::Png)
             || reader.into_dimensions().map_err(|e| e.to_string())? != (f.w as u32, f.h as u32)
         {
-            return Err(format!("需要当前视野 {} × {} 的 PNG，禁止缩放", f.w, f.h));
+            return Err(bi_format!(
+                "需要当前视野 {} × {} 的 PNG，禁止缩放",
+                "Use a {} × {} PNG at original size",
+                f.w,
+                f.h
+            ));
         }
         let image = image::open(path).map_err(|e| e.to_string())?;
         let image::DynamicImage::ImageLuma8(mask) = image else {
@@ -105,7 +110,7 @@ impl Lab {
     }
     pub(super) fn review_controls(&mut self, ui: &mut egui::Ui) {
         egui::Frame::new()
-            .fill(Color32::from_rgb(235, 244, 248))
+            .fill(tint())
             .corner_radius(8)
             .inner_margin(10)
             .show(ui, |ui| {
@@ -114,7 +119,7 @@ impl Lab {
                     .add_enabled(
                         self.picks.is_empty(),
                         egui::Button::new(
-                            RichText::new("标注编辑器   /   算法对比   /   质量评价")
+                            RichText::new(t("标注编辑器   /   算法对比   /   质量评价"))
                                 .color(Color32::WHITE),
                         )
                         .fill(TEAL),
@@ -124,28 +129,29 @@ impl Lab {
                     self.studio.open = true;
                     self.studio.pair = None;
                 }
-                ui.label(RichText::new("人工标注验证").strong().color(INK));
+                ui.label(RichText::new(t("人工标注验证")).strong().color(ink()));
                 let prev = (self.review_kind, self.tolerance);
                 ui.horizontal(|ui| {
-                    for (i, label) in ["前景", "全轮廓", "接触界"].iter().enumerate() {
+                    for (i, label) in [t("前景"), t("全轮廓"), t("接触界")].iter().enumerate()
+                    {
                         ui.selectable_value(&mut self.review_kind, i, *label);
                     }
                 });
                 if self.review_kind > 0 {
-                    ui.add(egui::Slider::new(&mut self.tolerance, 0..=5).text("容差 px"));
+                    ui.add(egui::Slider::new(&mut self.tolerance, 0..=5).text(t("容差 px")));
                 }
                 if prev != (self.review_kind, self.tolerance) {
                     self.clear_review()
                 }
-                ui.small("同尺寸灰度 PNG · 白色 255 为标注，黑色 0 为背景。");
-                if ui.button("导入独立标注并核对").clicked() {
+                ui.small(t("同尺寸灰度 PNG · 白色 255 为标注，黑色 0 为背景。"));
+                if ui.button(t("导入独立标注并核对")).clicked() {
                     if let Some(p) = rfd::FileDialog::new()
                         .add_filter("PNG", &["png"])
                         .pick_file()
                     {
                         self.clear_review();
                         self.note = match self.validate_png(&p) {
-                            Ok(()) => "精确差异图 · 绿为重合，橙为多检，蓝为漏检".into(),
+                            Ok(()) => t("精确差异图 · 绿为重合，橙为多检，蓝为漏检").into(),
                             Err(e) => e,
                         };
                     }
@@ -153,7 +159,11 @@ impl Lab {
                 if let Some(review) = &self.review {
                     let s = &review.scores;
                     if review.excluded_pixels > 0 {
-                        ui.small(format!("同步排除标注区 {} px", review.excluded_pixels));
+                        ui.small(bi_format!(
+                            "同步排除标注区 {} px",
+                            "Excluded {} px",
+                            review.excluded_pixels
+                        ));
                     }
                     let show = |v: Option<f64>| v.map_or_else(|| "—".into(), |x| format!("{x:.4}"));
                     ui.label(format!("Dice {}    IoU {}", show(s.dice), show(s.iou)));
@@ -163,18 +173,21 @@ impl Lab {
                         show(s.recall),
                         show(s.f1)
                     ));
-                    ui.small(format!(
+                    ui.small(bi_format!(
                         "精确像素  TP {}   FP {}   FN {}",
-                        s.tp, s.fp, s.fn_count
+                        "Exact  TP {}   FP {}   FN {}",
+                        s.tp,
+                        s.fp,
+                        s.fn_count
                     ));
                     if ui
-                        .checkbox(&mut self.show_errors, "绿重合 · 橙多检 · 蓝漏检")
+                        .checkbox(&mut self.show_errors, t("绿重合 · 橙多检 · 蓝漏检"))
                         .changed()
                     {
                         self.texture = None;
                         self.original = false
                     }
-                    ui.small("验证仅在本次会话保留，请导出论文图表存档。");
+                    ui.small(t("验证仅在本次会话保留，请导出论文图表存档。"));
                 }
             });
     }

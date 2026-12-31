@@ -27,7 +27,11 @@ impl Lab {
     }
     fn snapshot(&self) -> Result<Field, String> {
         if !self.pending.is_empty() || !self.picks.is_empty() {
-            return Err(format!("{} 尚未完成取点，请先完成或取消", self.title()));
+            return Err(bi_format!(
+                "{} 尚未完成取点，请先完成或取消",
+                "{} has unfinished points",
+                self.title()
+            ));
         }
         Ok(Field {
             tool: self.tool,
@@ -132,7 +136,11 @@ impl Lab {
             }
         }
         if v.fingerprint()? != state.fingerprint {
-            return Err(format!("{} 的复算结果与存档不符", v.title()));
+            return Err(bi_format!(
+                "{} 的复算结果与存档不符",
+                "{} results differ from archive",
+                v.title()
+            ));
         }
         v.original = state.original;
         v.note = "项目已恢复 · 结果校验通过".into();
@@ -163,7 +171,7 @@ impl Workspace {
                     .ok_or("请先添加图像")?
                     .to_string_lossy()
                     .into_owned();
-                frames.push(v.frame.as_ref().ok_or("缺少原图")?);
+                frames.push(v.frame.as_deref().ok_or("缺少原图")?);
                 sources.push(Source {
                     name,
                     fields: vec![],
@@ -272,7 +280,7 @@ impl Workspace {
     fn save_dialog(&mut self, as_new: bool) -> bool {
         let destination = if !as_new { self.project.clone() } else { None }.or_else(|| {
             rfd::FileDialog::new()
-                .add_filter("Liji Next 项目", &["lijn"])
+                .add_filter(t("Liji Next 项目"), &["lijn"])
                 .set_file_name("analysis.lijn")
                 .save_file()
         });
@@ -281,12 +289,16 @@ impl Workspace {
         };
         if self.pending_open.as_ref() == Some(&path) {
             self.failures
-                .push("目标是即将打开的项目，请另存为其他名称".into());
+                .push(t("目标是即将打开的项目，请另存为其他名称").into());
             return false;
         }
         match self.manual_checkpoint(&path) {
             Ok(()) => {
-                self.notify(Ok(format!("已保存项目 · {}", path.display())));
+                self.notify(Ok(bi_format!(
+                    "已保存项目 · {}",
+                    "Project saved · {}",
+                    path.display()
+                )));
                 self.project = Some(path);
                 true
             }
@@ -297,52 +309,55 @@ impl Workspace {
         }
     }
     pub(super) fn project_controls(&mut self, ui: &mut egui::Ui) {
-        if ui.button("打开项目").clicked() {
+        if ui.button(t("打开项目")).clicked() {
             if let Some(path) = rfd::FileDialog::new()
-                .add_filter("Liji 项目 · Next / Python", &["lijn", "liji"])
+                .add_filter(t("Liji 项目 · Next / Python"), &["lijn", "liji"])
                 .pick_file()
             {
                 self.request_open(path);
             }
         }
         if ui
-            .button("保存项目")
-            .on_hover_text("Ctrl+S · 包含图像像素，请勿公开分享")
+            .button(t("保存项目"))
+            .on_hover_text(t("Ctrl+S · 包含图像像素，请勿公开分享"))
             .clicked()
         {
             self.save_dialog(false);
         }
-        if ui.button("另存为").clicked() {
+        if ui.button(t("另存为")).clicked() {
             self.save_dialog(true);
         }
-        ui.menu_button("参数模板", |ui| {
-            ui.label("只包含颗粒分割参数，不含标定与图片");
-            if ui.button("保存当前参数…").clicked() {
+        ui.menu_button(t("参数模板"), |ui| {
+            ui.label(t("只包含颗粒分割参数，不含标定与图片"));
+            if ui.button(t("保存当前参数…")).clicked() {
                 ui.close_menu();
                 if let Some(path) = rfd::FileDialog::new()
                     .set_file_name("particles.lijit")
-                    .add_filter("Liji 参数模板", &["lijit"])
+                    .add_filter(t("Liji 参数模板"), &["lijit"])
                     .save_file()
                 {
                     self.notify(
                         store::write_template(&path, self.views[self.active].settings)
-                            .map(|_| "已保存模板".into()),
+                            .map(|_| t("已保存模板").into()),
                     );
                 }
             }
-            for (batch, title) in [(false, "应用到当前视野…"), (true, "应用到勾选视野…")]
+            for (batch, title) in [(false, t("应用到当前视野…")), (true, t("应用到勾选视野…"))]
             {
                 if ui.button(title).clicked() {
                     ui.close_menu();
                     if let Some(path) = rfd::FileDialog::new()
-                        .add_filter("Liji 参数模板", &["lijit"])
+                        .add_filter(t("Liji 参数模板"), &["lijit"])
                         .pick_file()
                     {
                         let result =
                             store::read_template(&path).and_then(|s| self.apply_template(s, batch));
-                        self.notify(
-                            result.map(|n| format!("已应用到 {n} 个视野 · 参数变化后请重新识别")),
-                        );
+                        self.notify(result.map(|n| {
+                            bi_format!(
+                                "已应用到 {n} 个视野 · 参数变化后请重新识别",
+                                "Applied to {n} fields. Rerun segmentation."
+                            )
+                        }));
                     }
                 }
             }
@@ -353,15 +368,15 @@ impl Workspace {
             return;
         }
         if self.ask_close {
-            egui::Window::new("退出 Liji Next")
+            egui::Window::new(t("退出 Liji Next"))
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
                 .show(ctx, |ui| {
-                    ui.label("退出前是否保存当前项目？项目文件包含图像像素。");
+                    ui.label(t("退出前是否保存当前项目？项目文件包含图像像素。"));
                     ui.horizontal(|ui| {
-                        let save = ui.button("保存并退出").clicked();
-                        let discard = ui.button("直接退出").clicked();
+                        let save = ui.button(t("保存并退出")).clicked();
+                        let discard = ui.button(t("直接退出")).clicked();
                         if save || discard {
                             self.ask_close = false;
                             if discard || self.save_dialog(false) {
@@ -369,7 +384,7 @@ impl Workspace {
                                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                             }
                         }
-                        if ui.button("取消").clicked() {
+                        if ui.button(t("取消")).clicked() {
                             self.ask_close = false;
                         }
                     });
@@ -384,21 +399,21 @@ impl Workspace {
         let Some(path) = self.pending_open.clone() else {
             return;
         };
-        egui::Window::new("切换项目")
+        egui::Window::new(t("切换项目"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
-                ui.label("打开项目将替换当前工作区，未保存的修改将丢失。");
+                ui.label(t("打开项目将替换当前工作区，未保存的修改将丢失。"));
                 ui.horizontal(|ui| {
-                    if (ui.button("先保存再打开").clicked()
+                    if (ui.button(t("先保存再打开")).clicked()
                         && self.save_dialog(self.project.as_ref() == self.pending_open.as_ref()))
-                        || ui.button("不保存并打开").clicked()
+                        || ui.button(t("不保存并打开")).clicked()
                     {
                         self.pending_open = None;
                         self.choose_revision(path.clone());
                     }
-                    if ui.button("取消").clicked() {
+                    if ui.button(t("取消")).clicked() {
                         self.pending_open = None;
                     }
                 });

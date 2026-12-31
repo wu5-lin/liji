@@ -593,3 +593,77 @@ fn adaptive_depth_and_polarity() {
         .zip(&v.grains.as_ref().unwrap().labels)
         .all(|(&x, &y)| (x == 0) != (y == 0)));
 }
+
+#[test]
+fn interactive_job_matches_serial_and_discards_safely() {
+    let mut ws = basic(8);
+    let v = &mut ws.views[0];
+    v.measure_grains().unwrap();
+    let original = v.fingerprint().unwrap();
+    v.start_analysis().unwrap();
+
+    assert!(v.start_analysis().is_err());
+    v.finish_job().unwrap();
+    assert_eq!(v.fingerprint().unwrap(), original);
+    v.settings.dark = true;
+    v.start_analysis().unwrap();
+    v.job.as_mut().unwrap().discard = true;
+    v.finish_job().unwrap();
+    assert_eq!(v.fingerprint().unwrap(), original);
+}
+#[test]
+fn localized_ui_keeps_data() {
+    let mut w = basic(8);
+    let v = &mut w.views[0];
+    let before = v.fingerprint().unwrap();
+    let ctx = egui::Context::default();
+    for night in [false, true] {
+        for en in [true, false] {
+            locale::set(en, night, &ctx);
+            assert_eq!(
+                t("识别颗粒"),
+                if en {
+                    "Segment particles"
+                } else {
+                    "识别颗粒"
+                }
+            );
+            assert_ne!(ink(), surface());
+            assert_eq!(v.fingerprint().unwrap(), before);
+        }
+    }
+    locale::set(false, false, &ctx);
+}
+
+#[test]
+fn paired_background_and_serial_reference_agree() {
+    let mut w = basic(8);
+    let v = &mut w.views[0];
+    v.measure_grains().unwrap();
+    let before = v.fingerprint().unwrap();
+    let dir = Scratch::new();
+    v.smoke_studio(&dir.0).unwrap();
+    assert_eq!(v.fingerprint().unwrap(), before);
+    let f = v.frame.as_ref().unwrap();
+    for (i, geodesic) in [false, true].into_iter().enumerate() {
+        let expected = particles::analyze(
+            f,
+            None,
+            v.calibration().unwrap().unwrap(),
+            Settings {
+                split: true,
+                geodesic,
+                ..v.settings
+            },
+        )
+        .unwrap();
+        let img = image::open(
+            dir.0
+                .join("comparison")
+                .join(["standard.png", "enhanced.png"][i]),
+        )
+        .unwrap()
+        .into_rgb8();
+        assert_eq!(img.as_raw(), &expected.overlay);
+    }
+}

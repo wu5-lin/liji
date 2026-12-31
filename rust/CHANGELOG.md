@@ -1,5 +1,12 @@
 # Liji Next
 
+## 0.11.0
+
+- Added a resizable field browser, live result strip, bilingual controls, light and dark themes and keyboard navigation.
+- Moved single-field segmentation and paired comparisons to background workers. Shared source frames across workers and limited concurrent processing for large fields.
+- Retained only reports, scores and RGB overlays for paired results. Updated annotation textures locally and released display caches on field changes.
+- Added tests for serial and background equivalence, discarded results, texture updates and locale-independent measurements.
+
 ## 0.10.0
 
 - Added Python-compatible 8-bit Gaussian adaptive segmentation, template switches, global threshold sensitivity and NPZ label export.

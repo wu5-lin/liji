@@ -27,7 +27,9 @@ impl Workspace {
                     v.original = false;
                     v.note = "批量分析完成".into();
                 }
-                Err(e) => self.failures.push(format!("视野 {} · {e}", i + 1)),
+                Err(e) => self
+                    .failures
+                    .push(bi_format!("视野 {} · {e}", "Field {} · {e}", i + 1)),
             }
         }
         let limit = thread::available_parallelism().map_or(1, |n| n.get().clamp(1, 3));
@@ -74,8 +76,9 @@ impl Workspace {
             }
         }
         self.status = if self.busy() {
-            format!(
+            bi_format!(
                 "后台计算  {}   /   排队  {}",
+                "Running {}   /   Queued {}",
                 self.workers.len(),
                 self.queue.len()
             )
@@ -84,5 +87,101 @@ impl Workspace {
         } else {
             "批处理结束，请核对入选数量和分组".into()
         };
+    }
+}
+
+pub(super) enum Output {
+    Single(Box<Analysis>),
+    Pair(Box<[studio::Candidate; 2]>),
+}
+pub(super) struct Interactive {
+    handle: JoinHandle<Result<Output, String>>,
+    pub(super) discard: bool,
+}
+impl Lab {
+    pub(super) fn launch(
+        &mut self,
+        work: impl FnOnce() -> Result<Output, String> + Send + 'static,
+    ) -> Result<(), String> {
+        if self.job.is_some() {
+            return Err("后台计算中".into());
+        }
+        self.job = Some(Interactive {
+            handle: thread::Builder::new()
+                .spawn(work)
+                .map_err(|e| e.to_string())?,
+            discard: false,
+        });
+        Ok(())
+    }
+    pub(super) fn start_analysis(&mut self) -> Result<(), String> {
+        if !self.changes.is_empty() || !self.picks.is_empty() {
+            return Err("请先完成或撤销修正".into());
+        }
+        let f = self.frame.clone().ok_or("请打开图像")?;
+        let scale = self.calibration()?.ok_or("请先核对并确认标定")?;
+        let (s, mask, bar, legacy) = (self.settings, self.grain_mask, self.bar, self.legacy);
+        self.launch(move || {
+            let b = if mask {
+                Some(bar.ok_or("未识别标尺")?.mask(&f, legacy))
+            } else {
+                None
+            };
+            Ok(Output::Single(Box::new(particles::analyze(
+                &f,
+                b.as_deref(),
+                scale,
+                s,
+            )?)))
+        })
+    }
+    pub(super) fn finish_job(&mut self) -> Result<(), String> {
+        let Some(job) = self.job.take() else {
+            return Ok(());
+        };
+        let result = job.handle.join().map_err(|_| "后台计算异常")?;
+        if job.discard {
+            self.note = "已取消 · 保留原结果".into();
+            return Ok(());
+        }
+        match result? {
+            Output::Single(a) => self.install_analysis(*a),
+            Output::Pair(pair) => self.install_pair(*pair),
+        }
+        Ok(())
+    }
+}
+impl Workspace {
+    pub(super) fn wait_interactive(&mut self, ctx: &egui::Context) -> bool {
+        let v = &mut self.views[self.active];
+        let Some(job) = &v.job else { return false };
+        if job.handle.is_finished() {
+            if let Err(e) = v.finish_job() {
+                v.note = e;
+            }
+            return false;
+        }
+        if ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.ask_close = true;
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(32));
+        egui::TopBottomPanel::top("progress").show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(v.title());
+                ui.label(t("正在分析 · 原结果保留至计算完成"));
+                if ui.button(t("取消结果")).clicked() {
+                    v.job.as_mut().unwrap().discard = true;
+                }
+                ui.add(egui::Slider::new(&mut v.zoom, 1.0..=16.0).suffix("×"));
+            });
+        });
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(INK))
+            .show(ctx, |ui| {
+                ui.add_enabled_ui(false, |ui| v.canvas(ui));
+            });
+        true
     }
 }

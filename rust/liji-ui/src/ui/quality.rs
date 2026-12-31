@@ -44,11 +44,11 @@ impl Lab {
     }
     pub(super) fn quality_controls(&mut self, ui: &mut egui::Ui) {
         ui.collapsing(
-            RichText::new("精度复核   /   标定不确定度")
-                .color(TEAL)
+            RichText::new(t("精度复核   /   标定不确定度"))
+                .color(accent())
                 .strong(),
             |ui| {
-                ui.small("用独立标准件验证最近一条长度。不会改变比例尺。");
+                ui.small(t("用独立标准件验证最近一条长度。不会改变比例尺。"));
                 if let Some(i) = self
                     .records
                     .iter()
@@ -63,12 +63,12 @@ impl Lab {
                         ui.add(
                             egui::TextEdit::singleline(&mut self.check_input.length)
                                 .desired_width(80.)
-                                .hint_text("已知长度"),
+                                .hint_text(t("已知长度")),
                         );
                         for (j, name) in ["µm", "nm", "mm"].iter().enumerate() {
                             ui.selectable_value(&mut self.check_input.unit, j, *name);
                         }
-                        if ui.button("记录").clicked() {
+                        if ui.button(t("记录")).clicked() {
                             let v = positive(&self.check_input.length)
                                 .map(|x| x * [1., 0.001, 1000.][self.check_input.unit]);
                             if let Some(u) =
@@ -77,36 +77,44 @@ impl Lab {
                                 self.checks.reference_um.insert(i, u);
                                 self.check_input.length.clear();
                             } else {
-                                self.note = "请先标定并输入有效的正数".into();
+                                self.note = t("请先标定并输入有效的正数").into();
                             }
                         }
                     });
                     if let Some(&u) = self.checks.reference_um.get(&i) {
-                        ui.label(format!("第 {} 条 · 参考 {} µm", i + 1, u));
+                        ui.label(bi_format!(
+                            "第 {} 条 · 参考 {} µm",
+                            "Record {} · Reference {} µm",
+                            i + 1,
+                            u
+                        ));
                         if let Some([d, p]) = value.and_then(|x| errors(x, u).ok()) {
-                            ui.label(format!("偏差 {d:+.6} µm   {p:+.4}%"));
+                            ui.label(bi_format!(
+                                "偏差 {d:+.6} µm   {p:+.4}%",
+                                "Error {d:+.6} µm   {p:+.4}%"
+                            ));
                         }
-                        if ui.button("移除参考值").clicked() {
+                        if ui.button(t("移除参考值")).clicked() {
                             self.checks.reference_um.remove(&i);
                         }
                     }
                 } else {
-                    ui.label("先用长度工具测量已知尺寸");
+                    ui.label(t("先用长度工具测量已知尺寸"));
                 }
                 ui.separator();
-                ui.small("填写证书相对不确定度与覆盖因子。标准不确定度填 k=1。");
+                ui.small(t("填写证书相对不确定度与覆盖因子。标准不确定度填 k=1。"));
                 ui.horizontal(|ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.check_input.pct)
                             .desired_width(80.)
-                            .hint_text("百分数 %"),
+                            .hint_text(t("百分数 %")),
                     );
                     ui.add(
                         egui::TextEdit::singleline(&mut self.check_input.k)
                             .desired_width(55.)
                             .hint_text("k"),
                     );
-                    if ui.button("应用").clicked() {
+                    if ui.button(t("应用")).clicked() {
                         if let (Some(p), Some(k)) = (
                             positive(&self.check_input.pct),
                             positive(&self.check_input.k),
@@ -115,17 +123,23 @@ impl Lab {
                                 self.checks.calibration = Some([p, k]);
                             }
                         } else {
-                            self.note = "百分数与 k 都须为有效正数".into();
+                            self.note = t("百分数与 k 都须为有效正数").into();
                         }
                     }
                 });
                 if let Some([p, k]) = self.checks.calibration {
-                    ui.label(format!("证书 {p}%  ·  k={k}  ·  标准分量 {:.6}%", p / k));
-                    if ui.button("清除标定分量").clicked() {
+                    ui.label(bi_format!(
+                        "证书 {p}%  ·  k={k}  ·  标准分量 {:.6}%",
+                        "Certificate {p}%  ·  k={k}  ·  Standard {:.6}%",
+                        p / k
+                    ));
+                    if ui.button(t("清除标定分量")).clicked() {
                         self.checks.calibration = None;
                     }
                 }
-                ui.small("论文图表会附带复核表。标定分量只反映固定轮廓的尺度误差。");
+                ui.small(t(
+                    "论文图表会附带复核表。标定分量只反映固定轮廓的尺度误差。",
+                ));
             },
         );
     }

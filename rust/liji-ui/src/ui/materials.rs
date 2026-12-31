@@ -16,10 +16,10 @@ fn card(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::new()
         .inner_margin(11)
         .corner_radius(8)
-        .fill(Color32::from_rgb(238, 245, 248))
+        .fill(tint())
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(title).strong().color(TEAL).size(17.));
+            ui.label(RichText::new(title).strong().color(accent()).size(17.));
             body(ui);
         });
 }
@@ -27,11 +27,16 @@ fn describe(ui: &mut egui::Ui, s: &Stats, unit: &str) {
     let [a, b, c] = s.d10_d50_d90;
     ui.label(
         RichText::new(format!("{:.5} {unit}", s.mean))
-            .color(INK)
+            .color(ink())
             .size(22.)
             .strong(),
     );
-    ui.small(format!("n = {}    ·    样本 SD {} {unit}", s.n, fmt(s.sd)));
+    ui.small(bi_format!(
+        "n = {}    ·    样本 SD {} {unit}",
+        "n = {}    ·    Sample SD {} {unit}",
+        s.n,
+        fmt(s.sd)
+    ));
     ui.small(format!("D10 / 50 / 90   {a:.4}   {b:.4}   {c:.4}"));
 }
 fn uncertainty(m: &liji_project::Material, s: &Stats) -> Option<Budget> {
@@ -76,43 +81,43 @@ impl Lab {
         let calibrated = matches!(self.calibration(), Ok(Some(_)));
         let unit = if calibrated { "µm" } else { "px" };
         if self.calibration().is_err() {
-            ui.label("请先修正比例尺");
+            ui.label(t("请先修正比例尺"));
             return;
         }
         if self.result.is_some()
             && ui
-                .checkbox(&mut self.original, "对照原图 · 隐藏选区填色")
+                .checkbox(&mut self.original, t("对照原图 · 隐藏选区填色"))
                 .changed()
         {
             self.texture = None;
         }
-        card(ui, "01    薄膜厚度", |ui| {
+        card(ui, t("01    薄膜厚度"), |ui| {
             ui.horizontal(|ui| {
                 for k in [7, 8, 10] {
-                    if ui.selectable_label(self.tool == k, TOOLS[k].0).clicked() {
+                    if ui.selectable_label(self.tool == k, t(TOOLS[k].0)).clicked() {
                         self.tool = k;
                         self.pending.clear();
                     }
                 }
-                if ui.button("撤销").clicked() {
+                if ui.button(t("撤销")).clicked() {
                     self.undo()
                 }
             });
             if self.tool == 10 {
                 ui.horizontal(|ui| {
-                    ui.label("步距");
+                    ui.label(t("步距"));
                     ui.add(
                         egui::DragValue::new(&mut self.spacing)
                             .range(1..=999)
                             .suffix(" px"),
                     );
                 });
-                ui.small("前两点垂直跨过单层薄膜，第三点沿膜面指定扫描终点。");
+                ui.small(t("前两点垂直跨过单层薄膜，第三点沿膜面指定扫描终点。"));
             } else if self.tool == 7 {
                 self.profile_controls(ui);
-                ui.small("垂直跨过单层亮带或暗带，起止点均留背景。");
+                ui.small(t("垂直跨过单层亮带或暗带，起止点均留背景。"));
             } else if self.tool == 8 {
-                ui.small("沿膜层法线依次点选上下界面。");
+                ui.small(t("沿膜层法线依次点选上下界面。"));
             }
             for (i, (q, r, _)) in self
                 .records
@@ -124,16 +129,20 @@ impl Lab {
                 let Some(s) = stats(&xs.iter().copied().flatten().collect::<Vec<_>>()) else {
                     continue;
                 };
-                ui.label(format!(
+                ui.label(bi_format!(
                     "#{}  均值 {:.5} {unit}  ·  {}/{} 有效",
+                    "#{}  Mean {:.5} {unit}  ·  {}/{} valid",
                     i + 1,
                     s.mean,
                     s.n,
                     xs.len()
                 ));
-                ui.small(format!(
+                ui.small(bi_format!(
                     "范围 {:.4} – {:.4} {unit}    ·   步距 {} px",
-                    s.min, s.max, q.spacing
+                    "Range {:.4} – {:.4} {unit}    ·   Step {} px",
+                    s.min,
+                    s.max,
+                    q.spacing
                 ));
                 let (rect, resp) = ui.allocate_exact_size(
                     Vec2::new(ui.available_width(), 74.),
@@ -147,9 +156,9 @@ impl Lab {
                     if let Some(v) = t {
                         let pt = Pos2::new(x, rect.bottom() - 5. - (v / s.max) as f32 * 64.);
                         if let Some(a) = prev {
-                            p.line_segment([a, pt], Stroke::new(2_f32, TEAL));
+                            p.line_segment([a, pt], Stroke::new(2_f32, accent()));
                         }
-                        p.circle_filled(pt, 1.5, TEAL);
+                        p.circle_filled(pt, 1.5, accent());
                         prev = Some(pt);
                     } else {
                         p.line_segment(
@@ -166,17 +175,22 @@ impl Lab {
                     let j = (((pt.x - rect.left()) / rect.width() * (xs.len() - 1) as f32).round()
                         as usize)
                         .min(xs.len() - 1);
-                    resp.on_hover_text(format!(
+                    resp.on_hover_text(bi_format!(
                         "位置 {:.5} {unit}    厚度 {} {unit}",
+                        "Position {:.5} {unit}    Thickness {} {unit}",
                         j as f64 * q.spacing * self.calibration().ok().flatten().unwrap_or(1.),
                         fmt(xs[j])
                     ));
                 }
             }
-            for (kind, name) in [("film", "自动"), ("film_manual", "手动")] {
+            for (kind, name) in [("film", t("自动")), ("film_manual", t("手动"))] {
                 let xs: Vec<_> = self.lengths(kind).iter().map(|x| x.0).collect();
                 if let Some(s) = stats(&xs) {
-                    ui.label(format!("{name}  ·  {} 次测量", s.n));
+                    ui.label(bi_format!(
+                        "{name}  ·  {} 次测量",
+                        "{name}  ·  {} measurements",
+                        s.n
+                    ));
                     describe(ui, &s, unit);
                     if kind == "film" {
                         let mut valid = 0;
@@ -185,106 +199,113 @@ impl Lab {
                             valid += r.sections.iter().flatten().count();
                             all += r.sections.len();
                         }
-                        ui.small(format!("有效截线 {valid}/{all}    ·    每次取有效截线均值"));
+                        ui.small(bi_format!(
+                            "有效截线 {valid}/{all}    ·    每次取有效截线均值",
+                            "Valid {valid}/{all}  ·  Mean of valid profiles per reading"
+                        ));
                     }
                 }
             }
         });
-        card(ui, "02    晶粒尺寸", |ui| {
+        card(ui, t("02    晶粒尺寸"), |ui| {
             ui.horizontal(|ui| {
-                if ui.selectable_label(self.tool == 9, "晶界截线").clicked() {
+                if ui.selectable_label(self.tool == 9, t("晶界截线")).clicked() {
                     self.tool = 9;
                     self.pending.clear();
                 }
                 ui.add(
                     egui::TextEdit::singleline(&mut self.crossings)
                         .desired_width(112.)
-                        .hint_text("晶界交点数"),
+                        .hint_text(t("晶界交点数")),
                 );
             });
             if self.tool == 9 {
-                ui.small("先填交点数，再点选两端。仅计内部穿越，不计相切。");
+                ui.small(t("先填交点数，再点选两端。仅计内部穿越，不计相切。"));
             }
             if let Some(t) = intercepts(&self.lengths("intercept")) {
-                ui.label(format!(
+                ui.label(bi_format!(
                     "{} 条线  ·  {} 次穿越  ·  平均截距 {} {unit}",
+                    "{} lines · {} crossings · Mean {} {unit}",
                     t.lines,
                     t.crossings,
                     fmt(t.mean)
                 ));
             }
             if self.grains.is_some() {
-                ui.checkbox(&mut self.material.grains, "已核实分割对应晶粒");
+                ui.checkbox(&mut self.material.grains, t("已核实分割对应晶粒"));
                 ui.small(if self.material.grains {
-                    "晶粒等效圆直径 · 当前面板"
+                    t("晶粒等效圆直径 · 当前面板")
                 } else {
-                    "颗粒等效圆直径 · 当前面板"
+                    t("颗粒等效圆直径 · 当前面板")
                 });
                 if let Some(s) = stats(&self.diameters()) {
                     describe(ui, &s, "µm");
                 } else {
-                    ui.small("没有入选对象");
+                    ui.small(t("没有入选对象"));
                 }
             } else {
-                ui.small("在“颗粒”中识别并核对轮廓，可统计等效圆直径。");
+                ui.small(t("在“颗粒”中识别并核对轮廓，可统计等效圆直径。"));
             }
         });
-        card(ui, "03    二维孔隙率", |ui| {
+        card(ui, t("03    二维孔隙率"), |ui| {
             ui.horizontal(|ui| {
-                if ui.checkbox(&mut self.region.dark, "暗孔").changed() {
+                if ui.checkbox(&mut self.region.dark, t("暗孔")).changed() {
                     self.invalidate()
                 }
-                if ui.button("计算当前 ROI").clicked() {
+                if ui.button(t("计算当前 ROI")).clicked() {
                     if let Err(e) = self.analyze() {
                         self.note = e.into()
                     }
                 }
             });
             if let Some([lo, p, hi]) = self.phase_percent() {
-                ui.checkbox(&mut self.material.pores, "已核实目标区域为孔隙");
+                ui.checkbox(&mut self.material.pores, t("已核实目标区域为孔隙"));
 
                 ui.label(
                     RichText::new(format!(
                         "{}  {p:.5} %",
                         if self.material.pores {
-                            "孔隙面积率"
+                            t("孔隙面积率")
                         } else {
-                            "目标面积率"
+                            t("目标面积率")
                         }
                     ))
                     .size(20.)
                     .strong(),
                 );
-                ui.small(format!("阈值 −1 / +1 灰度级    {lo:.4} / {hi:.4} %"));
-                ui.small("面积含边界目标，阈值敏感性不等于不确定度。");
+                ui.small(bi_format!(
+                    "阈值 −1 / +1 灰度级    {lo:.4} / {hi:.4} %",
+                    "Threshold −1 / +1    {lo:.4} / {hi:.4} %"
+                ));
+                ui.small(t("面积含边界目标，阈值敏感性不等于不确定度。"));
             } else {
-                ui.small("在 ROI 与几何中设置选区、排除区域和阈值。");
+                ui.small(t("在 ROI 与几何中设置选区、排除区域和阈值。"));
             }
         });
-        card(ui, "04    膜厚均值不确定度", |ui| {
-            ui.small("按同一方法的独立重复测量计算。相邻截线不计为重复。");
+        card(ui, t("04    膜厚均值不确定度"), |ui| {
+            ui.small(t("按同一方法的独立重复测量计算。相邻截线不计为重复。"));
             ui.checkbox(
                 &mut self.material.independent,
-                "确认各次测量独立且各分量不相关",
+                t("确认各次测量独立且各分量不相关"),
             );
             let m = &mut self.material;
             for (title, x) in [
-                ("标定相对标准 u (%)", &mut m.relative),
-                ("其他标准 u (µm)", &mut m.other),
-                ("包含因子 k", &mut m.coverage),
+                (t("标定相对标准 u (%)"), &mut m.relative),
+                (t("其他标准 u (µm)"), &mut m.other),
+                (t("包含因子 k"), &mut m.coverage),
             ] {
                 ui.horizontal(|ui| {
                     ui.add(
                         egui::TextEdit::singleline(x)
                             .char_limit(32)
                             .desired_width(80.)
-                            .hint_text("实测"),
+                            .hint_text(t("实测")),
                     );
                     ui.label(title);
                 });
             }
             let mut shown = false;
-            for (kind, title) in [("film", "自动"), ("film_manual", "手动")] {
+            for (kind, title) in [("film", t("自动")), ("film_manual", t("手动"))] {
                 let xs: Vec<_> = self.lengths(kind).iter().map(|p| p.0).collect();
                 if let Some(b) = stats(&xs)
                     .and_then(|s| uncertainty(&self.material, &s))
@@ -295,22 +316,30 @@ impl Lab {
                         "{title}  uA {:.6}   uc {:.6} µm",
                         b.u_repeat, b.combined
                     ));
-                    ui.colored_label(TEAL, format!("扩展 U {:.6} µm   k = {}", b.expanded, b.k));
+                    ui.colored_label(
+                        accent(),
+                        bi_format!(
+                            "扩展 U {:.6} µm   k = {}",
+                            "Expanded U {:.6} µm   k = {}",
+                            b.expanded,
+                            b.k
+                        ),
+                    );
                 }
             }
             if !shown {
-                ui.small("需要标定、至少两次独立测量及完整输入，k 须大于零。");
+                ui.small(t("需要标定、至少两次独立测量及完整输入，k 须大于零。"));
             }
         });
-        if ui.button("导出当前视野论文图表").clicked() {
+        if ui.button(t("导出当前视野论文图表")).clicked() {
             self.export_material_dialog()
         }
     }
     pub(super) fn export_material_dialog(&mut self) {
         if let Some(dir) = rfd::FileDialog::new().pick_folder() {
             self.note = match self.save_materials(&dir) {
-                Ok(p) => format!("已导出 · {}", p.display()),
-                Err(e) => format!("导出未完成 · {e}"),
+                Ok(p) => bi_format!("已导出 · {}", "Exported · {}", p.display()),
+                Err(e) => bi_format!("导出未完成 · {e}", "Export incomplete · {e}"),
             };
         }
     }

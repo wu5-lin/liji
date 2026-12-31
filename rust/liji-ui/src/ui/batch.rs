@@ -18,16 +18,28 @@ impl Workspace {
                 return Err("请填写组名".into());
             }
             if v.calibration().ok().flatten().is_none() {
-                return Err(format!("{} 尚未标定", v.title()));
+                return Err(bi_format!("{} 尚未标定", "{} needs calibration", v.title()));
             }
             if v.frame.as_ref().is_none_or(|f| !matches!(f.bits, 8 | 16)) {
-                return Err(format!("{} 需要 8 或 16 位图像", v.title()));
+                return Err(bi_format!(
+                    "{} 需要 8 或 16 位图像",
+                    "{} needs an 8 or 16 bit image",
+                    v.title()
+                ));
             }
             if !v.picks.is_empty() {
-                return Err(format!("{} 尚有未完成修正", v.title()));
+                return Err(bi_format!(
+                    "{} 尚有未完成修正",
+                    "{} has unfinished edits",
+                    v.title()
+                ));
             }
             if ready && v.grains.is_none() {
-                return Err(format!("{} 请先识别颗粒", v.title()));
+                return Err(bi_format!(
+                    "{} 请先识别颗粒",
+                    "{} requires segmentation",
+                    v.title()
+                ));
             }
         }
         Ok(())
@@ -49,7 +61,10 @@ impl Workspace {
             v.length = um.to_string();
             n += 1;
         }
-        self.status = format!("已对 {n} 个未标定视野逐图换算，原有标定保持不变");
+        self.status = bi_format!(
+            "已对 {n} 个未标定视野逐图换算，原有标定保持不变",
+            "Calibrated {n} fields. Existing scales preserved."
+        );
         Ok(())
     }
     fn summary(&self) -> charts::Summary {
@@ -106,7 +121,11 @@ impl Workspace {
     }
     pub(super) fn dashboard(&mut self, ui: &mut egui::Ui, busy: bool) {
         ui.horizontal_wrapped(|ui| {
-            ui.heading(RichText::new("批量分析与样品对比").size(24.).color(INK));
+            ui.heading(
+                RichText::new(t("批量分析与样品对比"))
+                    .size(24.)
+                    .color(ink()),
+            );
             ui.add_space(20.);
             let n = self.selected().count();
             let ready = self.selected().filter(|v| v.grains.is_some()).count();
@@ -116,31 +135,31 @@ impl Workspace {
                 .map(|a| a.report.particles.len())
                 .sum();
             for label in [
-                format!("已完成  {ready} / {n}  视野"),
-                format!("入选  {count}  颗粒"),
+                bi_format!("已完成  {ready} / {n}  视野", "Ready  {ready} / {n} fields"),
+                bi_format!("入选  {count}  颗粒", "Retained  {count} particles"),
             ] {
                 egui::Frame::new()
-                    .fill(Color32::from_rgb(213, 237, 234))
+                    .fill(tint())
                     .corner_radius(6)
                     .inner_margin(7)
                     .show(ui, |ui| {
-                        ui.colored_label(TEAL, RichText::new(label).strong());
+                        ui.colored_label(accent(), RichText::new(label).strong());
                     });
             }
             if self.status.is_empty() {
-                ui.label("同名视野按颗粒合并统计。");
+                ui.label(t("同名视野按颗粒合并统计。"));
             }
-            if busy && ui.button("停止剩余任务").clicked() {
+            if busy && ui.button(t("停止剩余任务")).clicked() {
                 self.queue.clear();
                 self.stopped = true;
-                self.status = "已取消排队，正在完成运行中的视野".into();
+                self.status = t("已取消排队，正在完成运行中的视野").into();
             }
             if !self.status.is_empty() {
-                ui.colored_label(TEAL, &self.status);
+                ui.colored_label(accent(), t(&self.status));
             }
         });
         if self.views[0].file.is_none() {
-            ui.label("点击上方“添加图像”或拖入多个文件。");
+            ui.label(t("点击上方“添加图像”或拖入多个文件。"));
             return;
         }
         if busy {
@@ -153,27 +172,27 @@ impl Workspace {
         let width = (ui.ctx().screen_rect().width() - 84.).max(790.);
         let gap = ((width - 750.) / 7.).clamp(12., 64.);
         egui::Frame::new()
-            .fill(Color32::WHITE)
+            .fill(surface())
             .inner_margin(16)
             .corner_radius(10)
             .show(ui, |ui| {
                 ui.set_min_width(width);
                 ui.horizontal_wrapped(|ui| {
-                    ui.heading(RichText::new("01   标定与分组").size(18.).color(INK));
+                    ui.heading(RichText::new(t("01   标定与分组")).size(18.).color(ink()));
                     ui.separator();
-                    ui.label("实际长度 (µm)");
+                    ui.label(t("实际长度 (µm)"));
                     ui.add(
                         egui::TextEdit::singleline(&mut self.common)
                             .desired_width(90.)
                             .min_size(Vec2::new(90., 28.))
-                            .hint_text("标尺 µm"),
+                            .hint_text(t("标尺 µm")),
                     );
-                    if ui.button("确认勾选图的标尺同长并补齐").clicked() {
+                    if ui.button(t("确认勾选图的标尺同长并补齐")).clicked() {
                         if let Err(e) = self.assign_length() {
                             self.status = e;
                         }
                     }
-                    if ui.button("按当前视野统一分割参数").clicked() {
+                    if ui.button(t("按当前视野统一分割参数")).clicked() {
                         let s = self.views[self.active].settings;
                         for v in self
                             .views
@@ -187,7 +206,8 @@ impl Workspace {
                             v.picks.clear();
                             v.texture = None;
                         }
-                        self.status = "已同步粒径范围、阈值偏移与分割选项，保留手动修正视野".into();
+                        self.status =
+                            t("已同步粒径范围、阈值偏移与分割选项，保留手动修正视野").into();
                     }
                 });
                 egui::ScrollArea::vertical()
@@ -200,13 +220,13 @@ impl Workspace {
                             .spacing([gap, 5.])
                             .show(ui, |ui| {
                                 for t in [
-                                    "纳入",
-                                    "文件 / 面板",
-                                    "组名",
+                                    t("纳入"),
+                                    t("文件 / 面板"),
+                                    t("组名"),
                                     "µm/px",
-                                    "颗粒数",
-                                    "修正",
-                                    "检查",
+                                    t("颗粒数"),
+                                    t("修正"),
+                                    t("检查"),
                                 ] {
                                     ui.strong(t);
                                 }
@@ -230,17 +250,19 @@ impl Workspace {
                                         v.calibration()
                                             .ok()
                                             .flatten()
-                                            .map_or("未标定".into(), |x| format!("{x:.8}")),
+                                            .map_or(t("未标定").into(), |x| format!("{x:.8}")),
                                     );
-                                    ui.label(v.grains.as_ref().map_or("待分析".into(), |a| {
-                                        a.report.particles.len().to_string()
-                                    }));
+                                    ui.label(
+                                        v.grains.as_ref().map_or(t("待分析").into(), |a| {
+                                            a.report.particles.len().to_string()
+                                        }),
+                                    );
                                     ui.label(v.changes.len().to_string());
                                     if ui
                                         .button(if self.active == i {
-                                            "当前图"
+                                            t("当前图")
                                         } else {
-                                            "查看"
+                                            t("查看")
                                         })
                                         .clicked()
                                     {
@@ -258,8 +280,10 @@ impl Workspace {
                 ui.horizontal_wrapped(|ui| {
                     if ui
                         .add(
-                            egui::Button::new(RichText::new("开始批量识别").color(Color32::WHITE))
-                                .fill(TEAL),
+                            egui::Button::new(
+                                RichText::new(t("开始批量识别")).color(Color32::WHITE),
+                            )
+                            .fill(TEAL),
                         )
                         .clicked()
                     {
@@ -274,20 +298,27 @@ impl Workspace {
                                         (v.included && v.grains.is_none()).then_some(i)
                                     })
                                     .collect();
-                                self.status =
-                                    format!("待分析 {} 个视野 · 保留已有结果", self.queue.len());
+                                self.status = bi_format!(
+                                    "待分析 {} 个视野 · 保留已有结果",
+                                    "{} fields queued. Existing results retained.",
+                                    self.queue.len()
+                                );
                                 ui.ctx().request_repaint();
                             }
                         }
                     }
-                    ui.label(format!("已选 {} 个视野", self.selected().count()));
-                    if ui.button("导出报告、图表与数据").clicked() {
+                    ui.label(bi_format!(
+                        "已选 {} 个视野",
+                        "{} fields selected",
+                        self.selected().count()
+                    ));
+                    if ui.button(t("导出报告、图表与数据")).clicked() {
                         if let Err(e) = self.validate(true) {
                             self.status = e;
                         } else if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                             self.status = match self.export_set(&dir) {
-                                Ok(p) => format!("已保存到 {}", p.display()),
-                                Err(e) => format!("导出未完成 · {e}"),
+                                Ok(p) => bi_format!("已保存到 {}", "Saved to {}", p.display()),
+                                Err(e) => bi_format!("导出未完成 · {e}", "Export incomplete · {e}"),
                             };
                         }
                     }
@@ -295,7 +326,7 @@ impl Workspace {
             });
         ui.add_space(6.);
         egui::Frame::new()
-            .fill(Color32::WHITE)
+            .fill(surface())
             .inner_margin(16)
             .corner_radius(10)
             .show(ui, |ui| {
@@ -304,10 +335,10 @@ impl Workspace {
             });
     }
     fn display_results(&self, ui: &mut egui::Ui, width: f32) {
-        ui.heading(RichText::new("02   组间粒径分布").size(18.).color(INK));
-        ui.label(
+        ui.heading(RichText::new(t("02   组间粒径分布")).size(18.).color(ink()));
+        ui.label(t(
             "按颗粒数量合并统计，单位 µm。色带为 D10 至 D90，竖线为 D50。视野数不代表独立样品数。",
-        );
+        ));
         if let Err(e) = self.validate(true) {
             ui.label(e);
             return;
@@ -320,8 +351,8 @@ impl Workspace {
                 || v.grain_mask != first.grain_mask
         }) {
             ui.colored_label(
-                Color32::from_rgb(157, 58, 29),
-                "注意：选中视野的参数、标定模式或标注屏蔽设置不一致。",
+                warn(),
+                t("注意：选中视野的参数、标定模式或标注屏蔽设置不一致。"),
             );
         }
         let plot = (width - 840.).clamp(190., 440.);
@@ -331,18 +362,34 @@ impl Workspace {
             .min_row_height(36.)
             .spacing([spacing, 6.])
             .show(ui, |ui| {
-                for t in ["组名", "视野", "颗粒", "平均", "D10", "D50", "D90"] {
+                for t in [
+                    t("组名"),
+                    t("视野"),
+                    t("颗粒"),
+                    t("平均"),
+                    "D10",
+                    "D50",
+                    "D90",
+                ] {
                     ui.strong(t);
                 }
                 ui.strong(format!("0 – {:.3} µm", summary.upper_um));
-                ui.strong("频率分布 / 10 组");
+                ui.strong(t("频率分布 / 10 组"));
                 ui.end_row();
                 for (index, g) in summary.groups.iter().enumerate() {
                     let palette = [
-                        TEAL,
-                        Color32::from_rgb(50, 98, 182),
-                        Color32::from_rgb(125, 78, 171),
-                        Color32::from_rgb(174, 85, 25),
+                        accent(),
+                        if dark() {
+                            Color32::from_rgb(117, 177, 255)
+                        } else {
+                            Color32::from_rgb(50, 98, 182)
+                        },
+                        if dark() {
+                            Color32::from_rgb(196, 154, 255)
+                        } else {
+                            Color32::from_rgb(125, 78, 171)
+                        },
+                        warn(),
                     ];
                     let accent = palette[index % palette.len()];
                     ui.colored_label(accent, RichText::new(&g.name).strong());
@@ -366,7 +413,7 @@ impl Workspace {
                         );
                         ui.painter().line_segment(
                             [Pos2::new(x(d), y - 10.), Pos2::new(x(d), y + 10.)],
-                            Stroke::new(4_f32, INK),
+                            Stroke::new(4_f32, ink()),
                         );
                         let (bars, resp) =
                             ui.allocate_exact_size(Vec2::new(146., 32.), egui::Sense::hover());
@@ -385,15 +432,16 @@ impl Workspace {
                         if let Some(p) = resp.hover_pos() {
                             let k = (((p.x - bars.left()) / 14.6) as usize).min(9);
                             let step = summary.upper_um / 10.;
-                            resp.on_hover_text(format!(
+                            resp.on_hover_text(bi_format!(
                                 "{:.3} – {:.3} µm    {} 个",
+                                "{:.3} – {:.3} µm    n = {}",
                                 k as f64 * step,
                                 (k + 1) as f64 * step,
                                 g.bins[k]
                             ));
                         }
                     } else {
-                        ui.label("无入选颗粒");
+                        ui.label(t("无入选颗粒"));
                     }
                     ui.end_row();
                 }
@@ -424,7 +472,7 @@ mod tests {
         assert!(w.validate(false).is_ok());
         assert!(w.validate(true).is_err());
         let v = &mut w.views[1];
-        v.frame.as_mut().unwrap().gray[2500..5000].fill(180);
+        std::sync::Arc::make_mut(v.frame.as_mut().unwrap()).gray[2500..5000].fill(180);
         v.measure_grains().unwrap();
         v.scale = "0.2".into();
         v.invalidate();

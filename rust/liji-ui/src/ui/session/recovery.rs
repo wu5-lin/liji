@@ -29,7 +29,12 @@ fn folder(p: &Path) -> Result<PathBuf, String> {
             if e.kind() == std::io::ErrorKind::AlreadyExists
                 && !dir.is_symlink()
                 && marker.is_file() => {}
-        Err(e) => return Err(format!("无法创建恢复目录 · {e}")),
+        Err(e) => {
+            return Err(bi_format!(
+                "无法创建恢复目录 · {e}",
+                "Cannot create recovery folder · {e}"
+            ))
+        }
     }
     Ok(dir)
 }
@@ -103,7 +108,10 @@ impl Workspace {
         if let Err(e) = self.draft_checkpoint(&p) {
             self.recovery.failed = true;
             self.recovery.label = "草稿失败";
-            self.views[self.active].note = format!("自动保存失败，请另存 · {e}");
+            self.views[self.active].note = bi_format!(
+                "自动保存失败，请另存 · {e}",
+                "Autosave failed. Save a copy · {e}"
+            );
         }
     }
     pub(super) fn choose_revision(&mut self, path: PathBuf) {
@@ -150,25 +158,25 @@ impl Workspace {
             self.recovery.prompt = None;
             return false;
         }
-        egui::Window::new("选择项目版本")
+        egui::Window::new(t("选择项目版本"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
                 ui.label(p.file_name().unwrap_or_default().to_string_lossy());
-                ui.small("草稿可能早于手动保存。恢复副本需另存，原项目保留。");
+                ui.small(t("草稿可能早于手动保存。恢复副本需另存，原项目保留。"));
                 let draft = side(&p).join("draft.lijn");
                 if !python(&p) && draft.is_file() {
                     let modified = |path: &Path| fs::metadata(path).ok()?.modified().ok();
                     if modified(&draft) > modified(&p) {
-                        ui.colored_label(TEAL, "检测到较新的自动保存草稿");
+                        ui.colored_label(accent(), t("检测到较新的自动保存草稿"));
                     }
                 }
                 ui.horizontal(|ui| {
                     for (i, (name, file)) in [
-                        ("手动保存", p.clone()),
-                        ("自动草稿", draft),
-                        ("上一版", side(&p).join("previous.lijn")),
+                        (t("手动保存"), p.clone()),
+                        (t("自动草稿"), draft),
+                        (t("上一版"), side(&p).join("previous.lijn")),
                     ]
                     .into_iter()
                     .enumerate()
@@ -184,7 +192,7 @@ impl Workspace {
                             return;
                         }
                     }
-                    if ui.button("取消").clicked() {
+                    if ui.button(t("取消")).clicked() {
                         self.recovery.prompt = None;
                     }
                 });
