@@ -7,6 +7,8 @@
 - 在材料页确认目标为孔隙后查看完整孔径分布。连续膜厚扫描增加样本标准差、变异系数、极差和极值位置。材料报告增加 CSV 和 JSON 数据。
 - 全程离线，无需 API。旧项目请另存副本，旧软件不能保留新增选区。
 
+The offline NPZ writer now uses zip 9.10.1.
+
 Select a particle in Inspect mode or click a morphology row to locate it. Pin up to 32 regions per field for local thresholding and area fractions. Count existing field particles by centroid or full containment. Overlapping regions count independently. Confirm the pore phase to see complete pore diameters. Film profiles now include sample SD, CV, range and extrema positions. Save project copies before opening them in older versions.
 
 ## 1.0.0 · 2026-12-31
