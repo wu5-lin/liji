@@ -264,8 +264,8 @@ impl Lab {
                     None
                 };
                 Ok(Candidate {
+                    overlay: a.overlay(&f),
                     report: a.report,
-                    overlay: a.overlay,
                     tex: None,
                     score,
                 })

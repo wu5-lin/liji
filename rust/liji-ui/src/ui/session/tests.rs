@@ -664,6 +664,105 @@ fn paired_background_and_serial_reference_agree() {
         )
         .unwrap()
         .into_rgb8();
-        assert_eq!(img.as_raw(), &expected.overlay);
+        assert_eq!(img.as_raw(), &expected.overlay(f));
     }
+}
+
+#[test]
+fn preference_roundtrip() {
+    let d = Scratch::new();
+    let ctx = egui::Context::default();
+    preferences::load(Some(&d.0));
+    for (en, dark) in [(true, true), (false, true), (true, false)] {
+        locale::set(en, dark, &ctx);
+        preferences::store().unwrap();
+        let p = preferences::load(Some(&d.0));
+        assert_eq!((p.english, p.dark), (en, dark));
+    }
+    fs::write(d.0.join("preferences.json"), "{").unwrap();
+    let p = preferences::load(Some(&d.0));
+    assert!(!p.english && !p.dark);
+}
+#[test]
+fn abrupt_exit_recovery() {
+    const KEY: &str = "LIJI_TEST_CHILD_DIR";
+    if let Some(dir) = std::env::var_os(KEY) {
+        let p = PathBuf::from(dir).join("exit.lijn");
+        assert!(!p.exists());
+        let mut w = basic(8);
+        w.manual_checkpoint(&p).unwrap();
+        w.views[0].group = "draft".into();
+        w.draft_checkpoint(&p).unwrap();
+        std::process::exit(71)
+    }
+    let d = Scratch::new();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["abrupt_exit_recovery", "--test-threads=1"])
+        .env(KEY, &d.0)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(71));
+    let p = d.0.join("exit.lijn");
+    let mut w = Workspace::default();
+    w.open_revision(&p, 1).unwrap();
+    assert_eq!(w.views[0].group, "draft");
+    w.open_revision(&p, 0).unwrap();
+    fs::write(recovery::side(&p).join("draft.lijn"), b"broken").unwrap();
+    assert!(w.open_revision(&p, 1).is_err());
+    assert_eq!(w.views[0].group, "A 组");
+}
+#[test]
+#[ignore = "local image required"]
+fn large_project_replay() {
+    let d = Scratch::new();
+    let mut w = Workspace {
+        views: vec![Lab::empty()],
+        common: std::env::var("LAB_TEST_UM").unwrap(),
+        ..Default::default()
+    };
+    for i in 0..8 {
+        let p = d.0.join(format!("repeat-{i}.png"));
+        fs::copy(std::env::var_os("LAB_TEST_IMAGE").unwrap(), &p).unwrap();
+        w.open(p);
+    }
+    w.assign_length().unwrap();
+    let mut expected = vec![];
+    for v in w.views.iter_mut().filter(|v| v.included) {
+        v.measure_grains().unwrap();
+        expected.push(v.fingerprint().unwrap());
+    }
+    assert!(expected.len() >= 8);
+    let file = d.0.join("large.lijn");
+    w.save_project(&file).unwrap();
+    drop(w);
+    let mut w = Workspace::default();
+    w.recover(&file).unwrap();
+    assert_eq!(
+        expected,
+        w.views
+            .iter()
+            .filter(|v| v.included)
+            .map(|v| v.fingerprint().unwrap())
+            .collect::<Vec<_>>()
+    );
+    eprintln!("Verified {} replayed fields", expected.len());
+}
+
+#[test]
+fn cache_tracks_exact_values_and_english_report_preserves_names() {
+    let mut w = basic(8);
+    w.views[0].measure_grains().unwrap();
+    w.check_cached(false);
+    w.check_cached(true);
+    w.views[0].group = "颗粒 <A>".into();
+    w.check_cached(false);
+    let dir = Scratch::new();
+    locale::set(true, false, &egui::Context::default());
+    let export = w.export_set(&dir.0).unwrap();
+    let html = fs::read_to_string(export.join("report.html")).unwrap();
+    assert!(html.contains("Particle size analysis") && html.contains("颗粒 &lt;A&gt;"));
+    w.views[0].grains.as_mut().unwrap().report.particles[0].diameter_um += 0.000001;
+    w.check_cached(false);
+    w.views[0].included = false;
+    w.check_cached(false);
 }

@@ -32,7 +32,13 @@ impl Workspace {
                     .push(bi_format!("视野 {} · {e}", "Field {} · {e}", i + 1)),
             }
         }
-        let limit = thread::available_parallelism().map_or(1, |n| n.get().clamp(1, 3));
+        let limit = thread::available_parallelism().map_or(1, |n| n.get().clamp(1, 4));
+        let mut pixels: usize = self
+            .workers
+            .iter()
+            .filter_map(|j| self.views[j.0].frame.as_ref())
+            .map(|f| f.gray.len())
+            .sum();
         while self.workers.len() < limit {
             let Some(&i) = self.queue.front() else { break };
             let v = &self.views[i];
@@ -43,7 +49,8 @@ impl Workspace {
             };
             // Run large fields alone to contain segmentation scratch memory.
             if !self.workers.is_empty()
-                && (f.gray.len() > 4_000_000
+                && (pixels + f.gray.len() > 6_000_000
+                    || f.gray.len() > 4_000_000
                     || self
                         .workers
                         .iter()
@@ -71,7 +78,10 @@ impl Workspace {
                 };
                 particles::analyze(&frame, m.as_deref(), scale?.ok_or("缺少标定")?, settings)
             }) {
-                Ok(h) => self.workers.push(Job(i, h)),
+                Ok(h) => {
+                    pixels += f.gray.len();
+                    self.workers.push(Job(i, h));
+                }
                 Err(e) => self.failures.push(e.to_string()),
             }
         }

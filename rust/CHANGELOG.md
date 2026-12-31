@@ -1,5 +1,11 @@
 # Liji Next
 
+## 1.0.0-rc.1
+
+- Persist language and theme independently of projects. Localize materials and comparison HTML reports without rewriting sample names.
+- Build particle overlays on demand, bound concurrent fields by pixel count and cache exact group statistics.
+- Test process exit after a draft checkpoint, malformed preferences, changed diameters and repeated-field project replay. Keep the previous Windows installation separate.
+
 ## 0.11.0
 
 - Added a resizable field browser, live result strip, bilingual controls, light and dark themes and keyboard navigation.

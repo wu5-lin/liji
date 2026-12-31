@@ -1,4 +1,5 @@
 mod locale;
+mod preferences;
 mod workbench;
 use locale::{accent, dark, english, ink, lang, surface, t, tint, warn};
 macro_rules! bi_format {
@@ -952,11 +953,18 @@ impl Lab {
             return;
         };
         if self.texture.is_none() {
+            let overlay;
             let rgb = if self.original {
                 &f.rgb
             } else if self.grain_view {
-                self.error_overlay()
-                    .unwrap_or_else(|| self.grains.as_ref().map_or(&f.rgb, |a| &a.overlay))
+                if let Some(err) = self.error_overlay() {
+                    err
+                } else if let Some(a) = &self.grains {
+                    overlay = a.overlay(f);
+                    &overlay
+                } else {
+                    &f.rgb
+                }
             } else {
                 self.result.as_ref().map_or(&f.rgb, |r| &r.overlay)
             };
@@ -1141,6 +1149,7 @@ impl Lab {
 }
 #[derive(Default)]
 struct Workspace {
+    summary_cache: Option<batch::Cached>,
     hide_browser: bool,
     recovery: session::Recovery,
     workers: Vec<worker::Job>,

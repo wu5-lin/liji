@@ -2,6 +2,33 @@ use super::*;
 use liji_export::Export;
 use std::{fs, io, path::Path};
 
+// Compare exact inputs. Group order and every diameter affect the displayed statistics.
+pub(super) struct Cached {
+    inputs: Vec<(String, Vec<f64>)>,
+    result: charts::Summary,
+}
+impl Cached {
+    fn matches(&self, w: &Workspace) -> bool {
+        let mut iter = w
+            .selected()
+            .filter_map(|v| Some((v.group.trim(), &v.grains.as_ref()?.report.particles)));
+        for (name, values) in &self.inputs {
+            let Some((group, items)) = iter.next() else {
+                return false;
+            };
+            if name != group
+                || values.len() != items.len()
+                || values
+                    .iter()
+                    .copied()
+                    .ne(items.iter().map(|p| p.diameter_um))
+            {
+                return false;
+            }
+        }
+        iter.next().is_none()
+    }
+}
 impl Workspace {
     fn selected(&self) -> impl Iterator<Item = &Lab> {
         self.views.iter().filter(|v| v.included)
@@ -67,8 +94,8 @@ impl Workspace {
         );
         Ok(())
     }
-    fn summary(&self) -> charts::Summary {
-        charts::pool(self.selected().filter_map(|v| {
+    fn summary_inputs(&self) -> impl Iterator<Item = (String, Vec<f64>)> + '_ {
+        self.selected().filter_map(|v| {
             Some((
                 v.group.trim().to_owned(),
                 v.grains
@@ -79,7 +106,20 @@ impl Workspace {
                     .map(|p| p.diameter_um)
                     .collect(),
             ))
-        }))
+        })
+    }
+    fn summary(&self) -> charts::Summary {
+        charts::pool(self.summary_inputs())
+    }
+    fn refresh_summary(&mut self) {
+        if self.summary_cache.as_ref().is_some_and(|c| c.matches(self)) {
+            return;
+        }
+        let inputs: Vec<_> = self.summary_inputs().collect();
+        self.summary_cache = Some(Cached {
+            result: charts::pool(inputs.iter().cloned()),
+            inputs,
+        });
     }
     pub(super) fn export_set(&self, parent: &Path) -> io::Result<PathBuf> {
         self.validate(true).map_err(io::Error::other)?;
@@ -111,7 +151,7 @@ impl Workspace {
         }
         summary.save(&dir)?;
         fs::write(dir.join("measurement_quality.csv"), quality)?;
-        liji_export::report(&dir, &summary, &manifest)?;
+        liji_export::report(&dir, &summary, &manifest, english())?;
         fs::write(
             dir.join("fields.json"),
             serde_json::to_vec_pretty(&serde_json::json!({
@@ -334,7 +374,7 @@ impl Workspace {
                 self.display_results(ui, width);
             });
     }
-    fn display_results(&self, ui: &mut egui::Ui, width: f32) {
+    fn display_results(&mut self, ui: &mut egui::Ui, width: f32) {
         ui.heading(RichText::new(t("02   组间粒径分布")).size(18.).color(ink()));
         ui.label(t(
             "按颗粒数量合并统计，单位 µm。色带为 D10 至 D90，竖线为 D50。视野数不代表独立样品数。",
@@ -343,7 +383,8 @@ impl Workspace {
             ui.label(e);
             return;
         }
-        let summary = self.summary();
+        self.refresh_summary();
+        let summary = &self.summary_cache.as_ref().unwrap().result;
         let first = self.selected().next().unwrap();
         if self.selected().any(|v| {
             v.settings != first.settings
@@ -446,6 +487,18 @@ impl Workspace {
                     ui.end_row();
                 }
             });
+    }
+}
+
+#[cfg(test)]
+impl Workspace {
+    pub(super) fn check_cached(&mut self, expected: bool) {
+        assert_eq!(
+            self.summary_cache.as_ref().is_some_and(|c| c.matches(self)),
+            expected
+        );
+        self.refresh_summary();
+        assert!(self.summary_cache.as_ref().unwrap().matches(self));
     }
 }
 

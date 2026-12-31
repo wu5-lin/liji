@@ -52,7 +52,8 @@ def unix(meta, host, version, dest):
             (app / "Contents/Info.plist").write_bytes(plistlib.dumps(dict(
                 CFBundleExecutable="liji-next", CFBundleIdentifier="io.github.wu5-lin.liji-next",
                 CFBundleName="Liji Next", CFBundlePackageType="APPL",
-                CFBundleShortVersionString=version, CFBundleVersion=version,
+                CFBundleShortVersionString=version.split("-")[0],
+                CFBundleVersion=version.replace("-rc.", "fc"),
                 NSHighResolutionCapable=True)))
             subprocess.run(["codesign", "--force", "--sign", "-", app], check=True)
             subprocess.run(["codesign", "--verify", "--strict", app], check=True)

@@ -2,7 +2,12 @@ use super::*;
 
 pub(super) fn configure(ctx: &egui::Context, smoke: Option<&std::path::Path>) {
     let flag = |name: &str| smoke.is_some_and(|d| d.join(name).exists());
-    locale::set(flag("english.flag"), flag("dark-theme.flag"), ctx);
+    let pref = preferences::load(smoke);
+    locale::set(
+        pref.english || flag("english.flag"),
+        pref.dark || flag("dark-theme.flag"),
+        ctx,
+    );
     ctx.style_mut_of(egui::Theme::Dark, |s| {
         s.spacing.item_spacing = Vec2::new(10., 7.);
         s.spacing.interact_size.y = 32.;
@@ -42,6 +47,12 @@ impl Workspace {
         ));
         if change_lang || change_theme {
             locale::set(english() ^ change_lang, dark() ^ change_theme, ui.ctx());
+            if let Err(e) = preferences::store() {
+                self.failures.push(format!(
+                    "{} · {e}",
+                    lang("偏好设置未保存", "Preferences not saved")
+                ));
+            }
         }
     }
     fn switch_field(&mut self, index: usize) {

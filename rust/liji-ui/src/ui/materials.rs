@@ -509,10 +509,13 @@ impl Lab {
         fs::create_dir(&dir).map_err(|e| e.to_string())?;
         self.export_masks(&dir)?;
         self.export_checks(&dir)?;
-        let mut html=String::from("<!doctype html><meta charset=utf-8><title>Liji · Materials</title><style>body{max-width:940px;margin:3% auto;font:16px/1.6 system-ui;color:#193347}h1{border-top:6px solid teal}img{width:100%;break-inside:avoid}a{color:teal}</style><h1>材料显微分析</h1>");
-        write!(html,"<p>P{} · {} bit · {}　<a href='summary.csv'>描述统计</a>　<a href='measurements.csv'>原始数值</a>　<a href='reference_checks.csv'>精度复核</a>　<a href='sections.csv'>截线</a>　<a href='materials.json'>复核参数</a></p>",self.index,f.bits,unit).unwrap();
+        let en = english();
+        let local = lang;
+        let mut html=String::from("<!doctype html><meta charset=utf-8><title>Liji · Materials</title><style>body{max-width:940px;margin:3% auto;font:16px/1.6 system-ui;color:#193347}h1{border-top:6px solid teal}img{width:100%;break-inside:avoid}a{color:teal}</style><h1>");
+        html.push_str(lang("材料显微分析</h1>", "Materials microscopy</h1>"));
+        liji_export::write_local!(html,en,"<p>P{} · {} bit · {}　<a href='summary.csv'>描述统计</a>　<a href='measurements.csv'>原始数值</a>　<a href='reference_checks.csv'>精度复核</a>　<a href='sections.csv'>截线</a>　<a href='materials.json'>复核参数</a></p>","<p>P{} · {} bit · {} · <a href='summary.csv'>Summary</a> · <a href='measurements.csv'>Measurements</a> · <a href='reference_checks.csv'>Reference checks</a> · <a href='sections.csv'>Transects</a> · <a href='materials.json'>Parameters</a></p>",self.index,f.bits,unit).unwrap();
         if self.grains.is_some() {
-            html.push_str("<p><a href='foreground.png'>入选区域</a>　<a href='contours.png'>全部轮廓</a>　<a href='interfaces.png'>候选接触界</a>　候选边界需人工复核。</p>");
+            html.push_str(local("<p><a href='foreground.png'>入选区域</a>　<a href='contours.png'>全部轮廓</a>　<a href='interfaces.png'>候选接触界</a>　候选边界需人工复核。</p>","<p><a href='foreground.png'>Foreground</a> · <a href='contours.png'>Contours</a> · <a href='interfaces.png'>Contact boundaries</a> · Review candidate boundaries manually.</p>"));
         }
         for (index, step, values) in &profiles {
             liji_export::profile(&dir, *index, *step, unit, values).map_err(|e| e.to_string())?;
@@ -529,27 +532,33 @@ impl Lab {
                     st.max
                 )
                 .unwrap();
-                write!(
+                liji_export::write_local!(
                     html,
+                    en,
                     "<p>扫描均值 {:.6} {unit} · 最小 {:.6} · 最大 {:.6}</p>",
-                    st.mean, st.min, st.max
+                    "<p>Scan mean {:.6} {unit} · Minimum {:.6} · Maximum {:.6}</p>",
+                    st.mean,
+                    st.min,
+                    st.max
                 )
                 .unwrap();
             }
-            write!(html,r#"<p>连续膜厚 #{index} · 有效 {valid}/{} · 步距 {step} {unit}　<a href="profile-{index:03}.csv">位置与厚度</a></p><img src="profile-{index:03}.svg" alt="Film profile">"#,values.len()).unwrap();
+            liji_export::write_local!(html,en,r#"<p>连续膜厚 #{index} · 有效 {valid}/{} · 步距 {step} {unit}　<a href="profile-{index:03}.csv">位置与厚度</a></p><img src="profile-{index:03}.svg" alt="Film profile">"#,r#"<p>Film profile #{index} · Valid {valid}/{} · Step {step} {unit} · <a href="profile-{index:03}.csv">Position and thickness</a></p><img src="profile-{index:03}.svg" alt="Film profile">"#,values.len()).unwrap();
         }
         if let Some(r) = &self.review {
             let s = &r.scores;
-            write!(html,r#"<p>标注对照 {:?} · Dice {} · IoU {} · P {} · R {} · F1 {}（容差 {} px）</p><img src="validation.png" alt="Pixel differences">"#,s.target,fmt(s.dice),fmt(s.iou),fmt(s.precision),fmt(s.recall),fmt(s.f1),s.tolerance_px).unwrap();
+            liji_export::write_local!(html,en,r#"<p>标注对照 {:?} · Dice {} · IoU {} · P {} · R {} · F1 {}（容差 {} px）</p><img src="validation.png" alt="Pixel differences">"#,r#"<p>Reference {:?} · Dice {} · IoU {} · P {} · R {} · F1 {} (tolerance {} px)</p><img src="validation.png" alt="Pixel differences">"#,s.target,fmt(s.dice),fmt(s.iou),fmt(s.precision),fmt(s.recall),fmt(s.f1),s.tolerance_px).unwrap();
         }
         if let Some(v) = phase {
-            write!(
+            liji_export::write_local!(
                 html,
+                en,
                 "<p>{} {:.6}%　阈值 −1 / +1 灰度级　{:.6}% / {:.6}%</p>",
+                "<p>{} {:.6}% · Threshold −1 / +1 levels · {:.6}% / {:.6}%</p>",
                 if self.material.pores {
-                    "二维孔隙面积率"
+                    lang("二维孔隙面积率", "2D pore area fraction")
                 } else {
-                    "目标面积率"
+                    lang("目标面积率", "Target area fraction")
                 },
                 v[1],
                 v[0],
@@ -560,14 +569,16 @@ impl Lab {
         for row in &series {
             let s = &row["stats"];
             let title = match row["series"].as_str() {
-                Some("grains") => "晶粒等效圆直径",
-                Some("particles") => "颗粒等效圆直径",
-                Some("film") => "自动膜厚",
-                _ => "手动膜厚",
+                Some("grains") => lang("晶粒等效圆直径", "Grain equivalent diameter"),
+                Some("particles") => lang("颗粒等效圆直径", "Particle equivalent diameter"),
+                Some("film") => lang("自动膜厚", "Automatic thickness"),
+                _ => lang("手动膜厚", "Manual thickness"),
             };
-            write!(
+            liji_export::write_local!(
                 html,
+                en,
                 "<p><b>{title}</b>　n = {}　均值 {} {unit}　SD {} {unit}</p>",
+                "<p><b>{title}</b> · n = {} · Mean {} {unit} · SD {} {unit}</p>",
                 s["n"],
                 fmt(s["mean"].as_f64()),
                 fmt(s["sd"].as_f64())
@@ -575,27 +586,21 @@ impl Lab {
             .unwrap();
             let u = &row["uncertainty"];
             if !u.is_null() {
-                write!(
-                    html,
-                    "<p>合成标准不确定度 {} µm　扩展不确定度 {} µm　k = {}</p>",
-                    fmt(u["combined"].as_f64()),
-                    fmt(u["expanded"].as_f64()),
-                    u["k"]
-                )
-                .unwrap();
+                liji_export::write_local!(html,en,"<p>合成标准不确定度 {} µm　扩展不确定度 {} µm　k = {}</p>","<p>Combined standard uncertainty {} µm · Expanded uncertainty {} µm · k = {}</p>",
+                        fmt(u["combined"].as_f64()),
+                        fmt(u["expanded"].as_f64()),
+                        u["k"]
+                    ).unwrap();
             }
         }
         if let Some(l) = line_stats {
-            write!(
-                html,
-                "<p>平均晶界截距 {} {unit} · 总线长 {:.6} {unit} / {} 次内部穿越</p>",
-                fmt(l.mean),
-                l.total_length,
-                l.crossings
-            )
-            .unwrap();
+            liji_export::write_local!(html,en,"<p>平均晶界截距 {} {unit} · 总线长 {:.6} {unit} / {} 次内部穿越</p>","<p>Mean linear intercept {} {unit} · Total length {:.6} {unit} / {} internal crossings</p>",
+                    fmt(l.mean),
+                    l.total_length,
+                    l.crossings
+                ).unwrap();
         }
-        html.push_str("<p>等效圆直径按入选对象计数。自动膜厚以每次有效截线均值为一条记录。二维面积率不能直接推断三维孔隙率。阈值变化仅用于敏感性检查。未提供完整输入时不报告扩展不确定度。</p>");
+        html.push_str(local("<p>等效圆直径按入选对象计数。自动膜厚以每次有效截线均值为一条记录。二维面积率不能直接推断三维孔隙率。阈值变化仅用于敏感性检查。未提供完整输入时不报告扩展不确定度。</p>","<p>Diameters count selected objects. Each valid transect contributes one mean thickness. A 2D area fraction alone cannot establish 3D porosity. Threshold variations show sensitivity only. Expanded uncertainty requires complete inputs.</p>"));
         for (name, title, axis, values, labels) in &figures {
             figure(
                 &dir,

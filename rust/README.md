@@ -1,6 +1,14 @@
-# Liji Next v0.11.0
+# Liji Next v1.0.0-rc.1
 
 An offline Windows, macOS and Linux preview for calibrated microscopy, particle analysis, reversible edits and multi-field comparison. The new Cargo workspace is independent of the Python desktop app and the earlier Rust Lab experiments. The installer uses a separate application directory. Windows builds are unsigned. macOS bundles have a local ad hoc signature and are not notarized.
+
+## v1.0.0-rc.1 候选版 / Release candidate
+
+- 批处理最多并行 4 个视野。单个视野超过 400 万像素时独立处理，其他视野每批合计最多 600 万像素。彩色分割叠加图按需生成。更改分组、视野选择或粒径后刷新统计。
+- 界面偏好保存在系统用户配置目录的 `Liji Next/preferences.json`，仅记录语言和主题。删除该文件可重置偏好。材料与分组 HTML 报告采用导出时的界面语言。
+- 首次手动保存后才有自动恢复。正式升级前请用副本验证旧项目和导出结果。使用独立人工标注评估分割精度。
+- Up to four fields run concurrently within a pixel budget. Segmentation overlays are drawn on demand. Group statistics reuse matching measurements. HTML reports follow the interface language.
+- Only language and theme are persisted under the user configuration directory. Remove `Liji Next/preferences.json` to reset them. Save manually once to enable recovery. Verify project copies, exports, calibration and independent reference masks before adopting the candidate.
 
 ## 开始使用
 
@@ -11,10 +19,10 @@ An offline Windows, macOS and Linux preview for calibrated microscopy, particle 
 
 ## v0.11.0 工作台 / Workbench
 
-- 右上角切换中文或英文，以及深浅主题。语言和主题在本次会话生效。已有文件名、组名、数据和导出格式保持不变，部分底层错误和报告仍使用中文。
+- 右上角切换中文或英文，以及深浅主题。语言和主题自动保存到当前用户的配置目录。已有文件名、组名、数据和导出格式保持不变，部分底层错误和报告仍使用中文。
 - 左侧视野栏支持点击切换或 Page Up / Page Down。窄窗口和双算法对比会让出画布，保留顶部切换器。拖动侧栏分隔线调整宽度。在测量画布上用 Alt + 滚轮缩放，按 F 适应画布。底栏显示已有测量的摘要。ROI 占比和整个视野的颗粒统计使用不同的分析范围。
 - 单视野分割和 A/B 对比在后台运行，等待期间可以缩放并选择丢弃结果。丢弃不会中断已经执行的计算。双算法共用只读原图，在多核设备上对不超过 400 万像素的视野并行执行，较大图像依次计算。批处理同样共享原图。标注画笔仅刷新受影响的显示区域。
-- Use the header to switch languages and themes for the current session. Page Up / Page Down navigate fields. Alt + wheel zooms the measurement canvas and F fits the image. Drag the side dividers to resize. Background workers share the source image. Discarding an active job preserves prior measurements. Some diagnostics and report text remain in Chinese.
+- Use the header to switch languages and themes across sessions. Page Up / Page Down navigate fields. Alt + wheel zooms the measurement canvas and F fits the image. Drag the side dividers to resize. Background workers share the source image. Discarding an active job preserves prior measurements. Some diagnostics and report text remain in Chinese.
 
 ## v0.10.0 精度复核与恢复
 
@@ -102,7 +110,7 @@ Use the Materials panel for number-weighted grain equivalent diameters after seg
 
 ## Build and verify
 
-Use a recent stable Rust toolchain and Python 3 on the target platform. Windows x64 packaging requires NSIS 3. On macOS (Apple Silicon or Intel) extract the ZIP and open Liji Next.app. On Linux (x64 or arm64) install Noto Sans CJK, a desktop portal and OpenGL, extract the tar.gz and launch Liji-Next/liji-next. The GitHub Actions workflow lists build dependencies. Each build creates an archive and SHA256SUMS.txt under dist/liji-next/v0.11.0. Test input and reports stay local. Do not commit projects or original images.
+Use a recent stable Rust toolchain and Python 3 on the target platform. Windows x64 packaging requires NSIS 3. On macOS (Apple Silicon or Intel) extract the ZIP and open Liji Next.app. On Linux (x64 or arm64) install Noto Sans CJK, a desktop portal and OpenGL, extract the tar.gz and launch Liji-Next/liji-next. The GitHub Actions workflow lists build dependencies. Each build creates an archive and SHA256SUMS.txt under dist/liji-next/v1.0.0-rc.1. Test input and reports stay local. Do not commit projects or original images.
 
 ```powershell
 cargo test --manifest-path rust/Cargo.toml --workspace --release --locked

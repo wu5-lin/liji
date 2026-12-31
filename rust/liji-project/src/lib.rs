@@ -218,7 +218,7 @@ fn extension(path: &Path, ext: &str) -> Result<(), String> {
     }
     Ok(())
 }
-fn atomic(
+pub fn atomic(
     path: &Path,
     write: impl FnOnce(&mut BufWriter<File>) -> io::Result<()>,
 ) -> Result<(), String> {

@@ -189,3 +189,11 @@ pub fn font_bytes() -> impl Iterator<Item = Vec<u8>> {
     .filter(|p| p.is_absolute())
     .filter_map(|p| std::fs::read(p).ok())
 }
+
+/// Keep the arguments shared between the two compile-time checked templates.
+#[macro_export]
+macro_rules! write_local {
+ ($out:expr,$en:expr,$zh:literal,$english:literal $(,$arg:expr)* $(,)?)=>{
+ if $en {write!($out,$english $(,$arg)*)}else{write!($out,$zh $(,$arg)*)}
+ };
+}

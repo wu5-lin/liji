@@ -60,7 +60,6 @@ pub struct Analysis {
     pub report: Report,
     pub gray: Vec<u16>,
     pub labels: Vec<u32>,
-    pub overlay: Vec<u8>,
 }
 
 fn blur(image: &[u16], w: usize) -> Vec<u16> {
@@ -460,20 +459,25 @@ pub fn measure(
         histogram,
     };
     let edges = crate::boundary::edges(&labels, f.w, &keep);
-    let mut overlay = f.rgb.clone();
-    for (pixel, &e) in overlay.as_chunks_mut::<3>().0.iter_mut().zip(&edges) {
-        if e == 1 {
-            *pixel = [28, 238, 177]
-        } else if e == 2 {
-            *pixel = [255, 175, 45]
-        }
-    }
     Analysis {
         edges,
         report,
         labels,
-        overlay,
         gray,
+    }
+}
+
+impl Analysis {
+    pub fn overlay(&self, f: &Frame) -> Vec<u8> {
+        let mut overlay = f.rgb.clone();
+        for (pixel, &e) in overlay.as_chunks_mut::<3>().0.iter_mut().zip(&self.edges) {
+            if e == 1 {
+                *pixel = [28, 238, 177]
+            } else if e == 2 {
+                *pixel = [255, 175, 45]
+            }
+        }
+        overlay
     }
 }
 
