@@ -26,6 +26,9 @@ const TOOLS: [(&str, &str, usize); 11] = [
 ];
 #[derive(Default)]
 struct Lab {
+    checks: liji_project::Checks,
+    check_input: quality::Inputs,
+    roi_history: Vec<Region>,
     studio: studio::Studio,
     review: Option<review::Review>,
     review_kind: usize,
@@ -206,6 +209,7 @@ impl Lab {
         }
         if self.tool < 3 {
             crate::geometry::measure("area", &pts, None)?;
+            self.roi_history.push(self.region.clone());
             if kind == "exclude" {
                 self.region.exclusions.push(pts)
             } else {
@@ -449,6 +453,11 @@ impl Lab {
                 ui.label("µm");
             });
             ui.horizontal(|ui| {
+                ui.checkbox(&mut s.adaptive, "自适应 · 8 位");
+                if s.adaptive {
+                    ui.checkbox(&mut s.dark, "反相（亮颗粒）");
+                    return;
+                }
                 ui.label("阈值偏移")
                     .on_hover_text("按原始位深的灰度单位调整");
                 ui.add(egui::DragValue::new(&mut s.offset).range(-255..=255));
@@ -458,6 +467,7 @@ impl Lab {
                 ui.checkbox(&mut s.split, "拆分粘连");
                 ui.checkbox(&mut s.drop_border, "排除触边");
             });
+            ui.checkbox(&mut s.sensitivity, "批量导出时复算全局阈值 ±1");
             if s.split {
                 ui.checkbox(&mut s.geodesic, "晶界增强 · 保留粘连区面积");
             } else {
@@ -501,7 +511,15 @@ impl Lab {
                 .size(22.)
                 .color(TEAL),
         );
-        ui.small(format!("分割区域 {}   ·   阈值 {}", r.total, r.threshold));
+        ui.small(format!(
+            "分割区域 {}   ·   阈值 {}",
+            r.total,
+            if r.settings.adaptive {
+                "局部高斯 51 / C=15".into()
+            } else {
+                r.threshold.to_string()
+            }
+        ));
         if ui.checkbox(&mut self.original, "查看原图").changed() {
             self.texture = None;
         }
@@ -582,6 +600,7 @@ impl Lab {
     }
     fn controls(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing = Vec2::new(7., 9.);
+        self.quality_controls(ui);
         ui.add_enabled_ui(self.changes.is_empty(), |ui| {
             if (self.materials_open || self.grain_view)
                 && self.calibration().ok().flatten().is_some()
@@ -745,6 +764,9 @@ impl Lab {
                 self.complete()
             }
             if ui.button("全图").clicked() {
+                if !self.region.points.is_empty() || !self.region.exclusions.is_empty() {
+                    self.roi_history.push(self.region.clone());
+                }
                 self.region.points.clear();
                 self.region.exclusions.clear();
                 self.pending.clear();
@@ -864,14 +886,19 @@ impl Lab {
                     )
                 }) {
                     self.records.remove(i);
+                    self.forget_reference(i);
                     self.material.independent = false;
                 }
             } else {
                 self.material.independent = false;
                 self.records.pop();
+                self.forget_reference(self.records.len());
             }
         } else {
-            if self.region.exclusions.pop().is_none() {
+            if let Some(prev) = self.roi_history.pop() {
+                self.region.points = prev.points;
+                self.region.exclusions = prev.exclusions;
+            } else if self.region.exclusions.pop().is_none() {
                 self.region.points.clear()
             }
             self.invalidate();
@@ -1072,6 +1099,7 @@ impl Lab {
 }
 #[derive(Default)]
 struct Workspace {
+    recovery: session::Recovery,
     workers: Vec<worker::Job>,
     stopped: bool,
     project: Option<PathBuf>,
@@ -1300,6 +1328,7 @@ impl eframe::App for Workspace {
         }
         if !busy {
             self.project_prompt(ctx);
+            self.auto_checkpoint(ctx);
         }
         egui::TopBottomPanel::top("identity")
             .frame(egui::Frame::new().inner_margin(9).fill(INK))
@@ -1353,6 +1382,17 @@ impl eframe::App for Workspace {
                             egui::Label::new(name.to_string_lossy().to_string()).truncate(),
                         )
                         .on_hover_text(name.to_string_lossy().to_string());
+                        ui.colored_label(
+                            if self.recovery.failed {
+                                Color32::DARK_RED
+                            } else {
+                                TEAL
+                            },
+                            self.recovery.label,
+                        )
+                        .on_hover_text(
+                            "每 30 秒检查一次，草稿和上一版保存在项目旁的 .recovery 目录",
+                        );
                     }
                     ui.separator();
                     if ui
@@ -1742,7 +1782,14 @@ pub fn start(path: Option<PathBuf>) -> eframe::Result<()> {
             if let Some(dir) = smoke {
                 app.closing = true;
                 if dir.join("legacy.flag").exists() {
-                    app.recover(&dir.join("python.liji")).unwrap();
+                    let rev = if dir.join("draft.flag").exists() {
+                        1
+                    } else if dir.join("previous.flag").exists() {
+                        2
+                    } else {
+                        0
+                    };
+                    app = legacy::import_revision(&dir.join("python.liji"), rev).unwrap();
                     app.closing = true;
                     app.compare = true;
                     for (i, v) in app.views.iter().enumerate() {
@@ -1833,6 +1880,7 @@ mod tests {
 mod batch;
 mod legacy;
 mod materials;
+mod quality;
 mod review;
 mod session;
 mod studio;

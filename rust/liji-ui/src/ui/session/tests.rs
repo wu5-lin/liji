@@ -140,7 +140,7 @@ fn template_is_parameter_only_and_transactional() {
         let mut bad = doc.clone();
         bad["parameters"][key] = true.into();
         fs::write(&path, bad.to_string()).unwrap();
-        assert!(store::read_template(&path).is_err());
+        assert!(store::read_template(&path).is_ok());
     }
     fs::write(&path, vec![0; 16385]).unwrap();
     assert!(store::read_template(&path).is_err());
@@ -326,6 +326,24 @@ fn mismatched_python_image_does_not_replace_workspace() {
     w.recover(&path).unwrap();
     assert_eq!(w.views[0].scale, "0.001");
     assert!(w.project.is_none());
+    doc["saved"]["images"]["0"] = serde_json::json!({"measures":[{"kind":"length","points":[[1,1],[11,1]],"expected_um":0.01}],"roi":[[[],[]],[ [[2,2],[25,2],[25,30],[2,30]],[]]],"edits":[],"digest":"","calibration":[2,2]});
+    doc["saved"]["adaptive"] = true.into();
+    doc["saved"]["sensitivity"] = true.into();
+    fs::write(&path, doc.to_string()).unwrap();
+    w.recover(&path).unwrap();
+    let v = &mut w.views[0];
+    assert!(v.settings.adaptive && v.settings.sensitivity);
+    assert_eq!(v.checks.reference_um[&0], 0.01);
+    assert_eq!(v.checks.relative().unwrap(), Some(0.01));
+    assert_eq!(v.roi_history.len(), 1);
+    assert!(v.result.is_none());
+    assert_eq!(v.region.points.len(), 4);
+    v.undo();
+    assert!(v.region.points.is_empty());
+    doc["saved"]["images"]["0"]["calibration"] = serde_json::json!([2, 0]);
+    fs::write(&path, doc.to_string()).unwrap();
+    assert!(w.recover(&path).is_err());
+    assert_eq!(w.views[0].checks.relative().unwrap(), Some(0.01));
     doc["source"] = "../input.png".into();
     fs::write(&path, doc.to_string()).unwrap();
     assert!(w.recover(&path).is_err());
@@ -480,4 +498,98 @@ fn concurrent_scratch_paths_are_distinct() {
         .collect();
     let unique: std::collections::HashSet<_> = dirs.iter().map(|d| &d.0).collect();
     assert_eq!(unique.len(), dirs.len());
+}
+
+#[test]
+fn draft_previous_and_corruption() {
+    let dir = Scratch::new();
+    let p = dir.0.join("project.lijn");
+    let mut w = basic(8);
+    w.manual_checkpoint(&p).unwrap();
+    w.project = Some(p.clone());
+    let original = fs::read(&p).unwrap();
+    w.views[0].group = "B".into();
+    w.views[0].checks.calibration = Some([2., 2.]);
+    w.draft_checkpoint(&p).unwrap();
+    let d = recovery::side(&p).join("draft.lijn");
+    assert_eq!(original, fs::read(&p).unwrap());
+    let mut restored = Workspace::default();
+    restored.recover(&d).unwrap();
+    assert_eq!(restored.views[0].group, "B");
+    assert_eq!(restored.views[0].checks.relative().unwrap(), Some(0.01));
+    w.manual_checkpoint(&p).unwrap();
+    assert_eq!(
+        original,
+        fs::read(recovery::side(&p).join("previous.lijn")).unwrap()
+    );
+    fs::write(&d, b"broken").unwrap();
+    assert!(restored.recover(&d).is_err());
+    assert_eq!(restored.views[0].group, "B");
+}
+#[test]
+fn calibrated_checks_and_sensitivity() {
+    let dir = Scratch::new();
+    let mut ws = basic(8);
+    let v = &mut ws.views[0];
+    v.tool = 3;
+    v.pending = vec![[10., 10.], [20., 10.]];
+    v.finish().unwrap();
+    v.checks.reference_um.insert(1, 1.);
+    v.settings.sensitivity = true;
+    v.measure_grains().unwrap();
+    assert!(v.quality_row(1).unwrap().contains(",otsu_offset,"));
+    v.export_checks(&dir.0).unwrap();
+    let text = fs::read_to_string(dir.0.join("reference_checks.csv")).unwrap();
+    assert!(text.contains("length,1.234567"));
+    let p = dir.0.join("saved.lijn");
+    ws.save_project(&p).unwrap();
+    ws.recover(&p).unwrap();
+    assert_eq!(ws.views[0].checks.reference_um[&1], 1.);
+    assert_eq!(ws.views[0].tool, 3);
+    ws.views[0].undo();
+    assert!(ws.views[0].checks.reference_um.is_empty());
+}
+
+#[test]
+fn timer_and_interrupted_recovery() {
+    let dir = Scratch::new();
+    let p = dir.0.join("timer.lijn");
+    let mut w = basic(8);
+    w.manual_checkpoint(&p).unwrap();
+    w.project = Some(p.clone());
+    w.views[0].group = "草稿".into();
+    let ctx = egui::Context::default();
+    let draft = recovery::side(&p).join("draft.lijn");
+    w.recovery.last = Some(std::time::Instant::now() - std::time::Duration::from_secs(31));
+    w.views[0].pending.push([1., 1.]);
+    let _ = ctx.run(Default::default(), |ctx| w.auto_checkpoint(ctx));
+    assert!(!draft.exists());
+    w.views[0].pending.clear();
+    let _ = ctx.run(Default::default(), |ctx| w.auto_checkpoint(ctx));
+    assert!(draft.exists());
+    let mut next = Workspace::default();
+    next.open_revision(&p, 1).unwrap();
+    assert_eq!(next.views[0].group, "草稿");
+    assert!(next.project.is_none());
+    next.open_revision(&p, 0).unwrap();
+    assert_eq!(next.views[0].group, "A 组");
+}
+#[test]
+fn adaptive_depth_and_polarity() {
+    let mut w = basic(16);
+    w.views[0].settings.adaptive = true;
+    assert!(w.views[0].measure_grains().is_err());
+    let mut w = basic(8);
+    let v = &mut w.views[0];
+    v.settings.adaptive = true;
+    v.settings.split = false;
+    v.measure_grains().unwrap();
+    let a = v.grains.take().unwrap();
+    v.settings.dark = true;
+    v.measure_grains().unwrap();
+    assert!(a
+        .labels
+        .iter()
+        .zip(&v.grains.as_ref().unwrap().labels)
+        .all(|(&x, &y)| (x == 0) != (y == 0)));
 }

@@ -1,5 +1,12 @@
 # Liji Next
 
+## 0.10.0
+
+- Added Python-compatible 8-bit Gaussian adaptive segmentation, template switches, global threshold sensitivity and NPZ label export.
+- Added independent length checks, calibration components and per-field quality tables.
+- Added atomic sidecar drafts and previous-save recovery after the first explicit project save.
+- Imported Python saved, draft and previous states with ROI history, reference values and calibration records. Preserved the active tool on reopening native projects.
+
 ## 0.9.0
 
 - Added a three-layer annotation editor with PNG interchange, undo/redo and compact project storage.

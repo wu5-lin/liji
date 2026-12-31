@@ -75,7 +75,10 @@ impl Workspace {
         fs::create_dir(&dir)?;
         let summary = self.summary();
         let mut manifest = vec![];
+        let mut quality = String::from(super::quality::HEADER);
         for (i, v) in self.selected().enumerate() {
+            quality.push_str(&v.quality_row(i + 1).map_err(io::Error::other)?);
+            v.save_npz(&dir.join(format!("field-{:03}.npz", i + 1)))?;
             let name = format!("field-{:03}.csv", i + 1);
             let r = &v.grains.as_ref().unwrap().report;
             r.csv(fs::File::create_new(dir.join(&name))?, v.index)?;
@@ -92,6 +95,7 @@ impl Workspace {
                 "threshold":r.threshold,"edits":v.changes,"count":r.particles.len(),"mean_um":r.mean_um,"quantiles":r.d10_d50_d90_um}));
         }
         summary.save(&dir)?;
+        fs::write(dir.join("measurement_quality.csv"), quality)?;
         liji_export::report(&dir, &summary, &manifest)?;
         fs::write(
             dir.join("fields.json"),

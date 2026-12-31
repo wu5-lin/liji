@@ -32,8 +32,43 @@ pub struct Material {
     pub other: String,
     pub coverage: String,
 }
+#[derive(Default, Clone, Serialize, Deserialize)]
+pub struct Checks {
+    pub reference_um: std::collections::BTreeMap<usize, f64>,
+    pub calibration: Option<[f64; 2]>,
+}
+impl Checks {
+    pub fn relative(&self) -> Result<Option<f64>, String> {
+        let Some([p, k]) = self.calibration else {
+            return Ok(None);
+        };
+        let r = p / 100. / k;
+        if p > 0. && k > 0. && r.is_finite() && r > 0. {
+            Ok(Some(r))
+        } else {
+            Err("标定百分比和覆盖因子必须是有效正数".into())
+        }
+    }
+    pub fn validate(&self, records: &[Query]) -> Result<(), String> {
+        self.relative()?;
+        if self.reference_um.iter().any(|(&i, &v)| {
+            !v.is_finite() || v <= 0. || records.get(i).is_none_or(|q| q.kind != "length")
+        }) {
+            return Err("参考长度或记录编号无效".into());
+        }
+        Ok(())
+    }
+}
 #[derive(Serialize, Deserialize)]
 pub struct Field {
+    #[serde(default)]
+    pub tool: usize,
+    #[serde(default)]
+    pub materials_open: bool,
+    #[serde(default)]
+    pub checks: Checks,
+    #[serde(default)]
+    pub roi_history: Vec<Region>,
     #[serde(default)]
     pub material: Material,
     pub bounds: Bounds,
@@ -123,6 +158,7 @@ impl Document {
                 if v.index != i || a >= b || c >= d || b > h || d > w {
                     return Err("子图范围无效".into());
                 }
+                v.checks.validate(&v.records)?;
                 pixels += (b - a) as u64 * (d - c) as u64;
                 fields += 1;
                 if fields > 4096 || pixels > 256_000_000 {
@@ -227,6 +263,18 @@ fn unpack(r: &mut impl Read, limit: usize) -> io::Result<Vec<u8>> {
         return Err(io::Error::other("项目校验失败，文件可能损坏"));
     }
     Ok(bytes)
+}
+pub fn backup(source: &Path, dest: &Path) -> Result<(), String> {
+    let mut f = File::open(source).map_err(|e| e.to_string())?;
+    let mut magic = [0; MAGIC.len()];
+    if f.read_exact(&mut magic).is_err() || magic != MAGIC {
+        return Err("目标不是有效项目，请另存".into());
+    }
+    atomic(dest, |w| {
+        w.write_all(MAGIC)?;
+        io::copy(&mut f, w)?;
+        Ok(())
+    })
 }
 pub fn save(path: &Path, doc: &Document, frames: &[&Frame]) -> Result<(), String> {
     extension(path, "lijn")?;

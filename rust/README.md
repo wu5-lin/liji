@@ -1,4 +1,4 @@
-# Liji Next v0.9.0
+# Liji Next v0.10.0
 
 An offline Windows, macOS and Linux preview for calibrated microscopy, particle analysis, reversible edits and multi-field comparison. The new Cargo workspace is independent of the Python desktop app and the earlier Rust Lab experiments. The installer uses a separate application directory. Windows builds are unsigned. macOS bundles have a local ad hoc signature and are not notarized.
 
@@ -8,6 +8,15 @@ An offline Windows, macOS and Linux preview for calibrated microscopy, particle 
 2. 检查金色标尺端点，输入标尺的实际长度（µm），点击确认。也可直接填写 µm/px。复核旧测量时按需要启用旧版插值。人工取点、仪器标定和样品制备误差需另行验证。
 3. 在“图像测量”中切换 ROI 与几何或颗粒与粒径。颗粒模式分析当前整个视野。识别后可剔除、合并、切分、补画、重画。Ctrl+Z 撤销，Esc 取消取点。粒径为等效圆直径。
 4. “批量与对比”按组名汇总勾选视野。合并统计按颗粒数加权，D10、D50、D90 按数量分位数线性插值。多个视野不等价于独立样品重复。可导出 CSV、JSON、3600 像素宽 PNG 和 SVG。
+
+## v0.10.0 精度复核与恢复
+
+- **自动保存**　首次保存 .lijn 后每 30 秒检查变更，批处理、绘制或未完成取点时推迟。草稿保存在同目录的「项目名.lijn.recovery/draft.lijn」，再次手动保存前备份原文件到 previous.lijn。草稿可能早于最后一次手动保存。重新打开原项目可选版本，恢复副本请另存。若手动项目丢失可直接打开恢复文件再另存。恢复文件也包含原图像素，请一并保护。首次保存前无草稿。
+- **精度复核**　先测量独立标准件，再在侧栏输入已知长度（µm、nm 或 mm）。偏差为实测减参考，百分比以参考为分母。证书相对不确定度除以覆盖因子 k 得相对标准分量。未知时留空。论文图表中的 reference_checks.csv 输出几何记录、参考值及标定分量，面积按二次方传播，角度不受尺度影响。这里只计算固定轮廓的标定贡献。
+- **自适应阈值**　仅限 8 位灰度分析，沿用 Python 的 5×5 预处理、51×51 高斯邻域和常数 15。默认选暗区，勾选反相选亮区。不使用全局偏移或小孔填充。报告中的局部模式以 settings.adaptive 识别，threshold 的 −1 为占位值。16 位图继续使用原生全局分割。
+- **敏感性分析**　勾选全局阈值复算后，批量对比及论文图表导出 measurement_quality.csv，包含数量、D50、样本标准差、标定分量和偏移 ±1 的复算结果。自适应、手动修正、偏移达到界限时记录跳过原因。敏感性不能用于推断测量准确率。
+- **数据交换**　NPZ 包含 int32 二维 labels 和一维 keep_ids。标签从 1 起，0 为背景，CSV 的 mask_index 加 1 对应标签。可用 NumPy 的 allow_pickle=False 读取。批量报告按 field 编号关联。
+- Save a .lijn project once to enable periodic snapshots. Reopen it to choose a saved copy, draft or previous revision. Use a separate reference length to check calibration. NPZ archives contain labels and keep_ids. The adaptive mode follows the Python 8-bit Gaussian pipeline.
 
 ## v0.9.0 标注与质量核查
 
@@ -58,7 +67,7 @@ Use the Materials panel for number-weighted grain equivalent diameters after seg
 
 请将 .liji 与同名原图或原图文件夹放在同一目录。点击“打开项目”，选取 .liji，然后另存为 .lijn。程序会验证 liji/1 的图像尺寸、位深和像素 SHA-256，核对自动标尺，回放修正前检查分割标签。若 JPEG 解码像素不同、缺图或校验不通过，请用 Python 版复核。请保留原始文件。
 
-迁移范围包括 saved 版本、分组、标定、常用颗粒参数、当前 ROI、几何记录与可重现的颗粒修正。草稿、前一版本和 ROI 撤销历史留在原文件。参考量、不确定度、自适应阈值及敏感性分析暂不支持。未修正的视野需重新识别。为复现旧版，自动标尺沿用 Python 插值。对旧数据切换插值方式前请先另存。
+可选手动保存、草稿或上一版。迁移分组、标定、颗粒参数、ROI 及撤销历史、几何记录、参考长度、标定不确定度和可重现的颗粒修正。一次导入一个版本，请分别另存并保留原文件。未修正的视野需重新识别。为复现旧版，自动标尺沿用 Python 插值。对旧数据切换插值方式前请先另存。
 
 ## 批处理与科研报告
 
@@ -70,7 +79,7 @@ Use the Materials panel for number-weighted grain equivalent diameters after seg
 
 从“参数模板”保存当前颗粒设置，或将模板应用到当前或勾选视野。模板只含粒径范围、阈值偏移、亮暗方向、粘连拆分和触边过滤等设置。图像、标定、裁切、组名、ROI、修正和实验结果不写入模板。参数变化会清空对应的旧颗粒统计，请重新识别。已有手动修正或未完成取点时不会覆盖，批量应用前会检查全部目标。
 
-兼容 Python v0.8.0 的 liji-particle-template/1 公共参数子集。粒径范围要求 0 ≤ 最小值 < 最大值 ≤ 1000000 µm，最多三位小数。偏移为 −255 至 255 的整数。启用自适应阈值或敏感性分析的模板将被拒绝。模板上限 16 KiB。
+兼容 Python v0.8.0 的 liji-particle-template/1 公共参数子集。粒径范围要求 0 ≤ 最小值 < 最大值 ≤ 1000000 µm，最多三位小数。偏移为 −255 至 255 的整数。支持自适应和敏感性设置。晶界增强为 Rust 扩展，交换给 Python 时请关闭。模板上限 16 KiB。
 
 ## Workspace
 
@@ -86,7 +95,7 @@ Use the Materials panel for number-weighted grain equivalent diameters after seg
 
 ## Build and verify
 
-Use a recent stable Rust toolchain and Python 3 on the target platform. Windows x64 packaging requires NSIS 3. On macOS (Apple Silicon or Intel) extract the ZIP and open Liji Next.app. On Linux (x64 or arm64) install Noto Sans CJK, a desktop portal and OpenGL, extract the tar.gz and launch Liji-Next/liji-next. The GitHub Actions workflow lists build dependencies. Each build creates an archive and SHA256SUMS.txt under dist/liji-next/v0.9.0. Test input and reports stay local. Do not commit projects or original images.
+Use a recent stable Rust toolchain and Python 3 on the target platform. Windows x64 packaging requires NSIS 3. On macOS (Apple Silicon or Intel) extract the ZIP and open Liji Next.app. On Linux (x64 or arm64) install Noto Sans CJK, a desktop portal and OpenGL, extract the tar.gz and launch Liji-Next/liji-next. The GitHub Actions workflow lists build dependencies. Each build creates an archive and SHA256SUMS.txt under dist/liji-next/v0.10.0. Test input and reports stay local. Do not commit projects or original images.
 
 ```powershell
 cargo test --manifest-path rust/Cargo.toml --workspace --release --locked

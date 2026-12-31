@@ -1,6 +1,8 @@
 use super::*;
 use liji_project::{self as store, Document, Edit, Field, Source};
 use std::path::Path;
+mod recovery;
+pub(super) use recovery::Recovery;
 
 impl Lab {
     fn fingerprint(&self) -> Result<u32, String> {
@@ -28,6 +30,10 @@ impl Lab {
             return Err(format!("{} 尚未完成取点，请先完成或取消", self.title()));
         }
         Ok(Field {
+            tool: self.tool,
+            materials_open: self.materials_open,
+            checks: self.checks.clone(),
+            roi_history: self.roi_history.clone(),
             annotations: self.studio.pack(),
             material: self.material.clone(),
             bounds: self.bounds,
@@ -74,6 +80,8 @@ impl Lab {
 
         let f = v.frame.as_ref().unwrap();
         v.studio.unpack(state.annotations, f.w * f.h)?;
+        v.checks = state.checks;
+        v.roi_history = state.roi_history;
         v.legacy = state.legacy;
         if let Some(um) = state.bar_um {
             v.apply_bar(um)?;
@@ -90,6 +98,11 @@ impl Lab {
         v.settings = state.settings;
         v.grain_mask = state.grain_mask;
         v.grain_view = state.grain_view;
+        if state.tool >= TOOLS.len() {
+            return Err("项目测量工具无效".into());
+        }
+        v.tool = state.tool;
+        v.materials_open = state.materials_open;
         v.mask = state.mask;
         v.auto = state.auto;
         v.level = state.level;
@@ -252,8 +265,8 @@ impl Workspace {
     pub(super) fn request_open(&mut self, path: PathBuf) {
         if self.views[0].frame.is_some() {
             self.pending_open = Some(path);
-        } else if let Err(e) = self.recover(&path) {
-            self.failures.push(e);
+        } else {
+            self.choose_revision(path);
         }
     }
     fn save_dialog(&mut self, as_new: bool) -> bool {
@@ -271,7 +284,7 @@ impl Workspace {
                 .push("目标是即将打开的项目，请另存为其他名称".into());
             return false;
         }
-        match self.save_project(&path) {
+        match self.manual_checkpoint(&path) {
             Ok(()) => {
                 self.notify(Ok(format!("已保存项目 · {}", path.display())));
                 self.project = Some(path);
@@ -336,6 +349,9 @@ impl Workspace {
         });
     }
     pub(super) fn project_prompt(&mut self, ctx: &egui::Context) {
+        if self.revision_prompt(ctx) {
+            return;
+        }
         if self.ask_close {
             egui::Window::new("退出 Liji Next")
                 .collapsible(false)
@@ -380,9 +396,7 @@ impl Workspace {
                         || ui.button("不保存并打开").clicked()
                     {
                         self.pending_open = None;
-                        if let Err(e) = self.recover(&path) {
-                            self.failures.push(e);
-                        }
+                        self.choose_revision(path.clone());
                     }
                     if ui.button("取消").clicked() {
                         self.pending_open = None;

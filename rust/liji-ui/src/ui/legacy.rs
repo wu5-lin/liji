@@ -10,6 +10,8 @@ struct Doc {
     folder: bool,
     images: Vec<Image>,
     saved: State,
+    draft: Option<serde_json::Value>,
+    previous: Option<serde_json::Value>,
 }
 #[derive(Deserialize)]
 struct Image {
@@ -166,6 +168,9 @@ fn replay(v: &mut Lab, r: &Record) -> Result<(), String> {
     Ok(())
 }
 pub(super) fn import(path: &Path) -> Result<Workspace, String> {
+    import_revision(path, 0)
+}
+pub(super) fn import_revision(path: &Path, revision: usize) -> Result<Workspace, String> {
     let mut bytes = vec![];
     std::fs::File::open(path)
         .and_then(|f| f.take(33554433).read_to_end(&mut bytes))
@@ -175,7 +180,19 @@ pub(super) fn import(path: &Path) -> Result<Workspace, String> {
     }
     let doc: Doc =
         serde_json::from_slice(&bytes).map_err(|e| format!("Python 项目结构无效 · {e}"))?;
-    let s = doc.saved;
+    let s = match revision {
+        0 => doc.saved,
+        1 | 2 => serde_json::from_value(
+            if revision == 1 {
+                doc.draft
+            } else {
+                doc.previous
+            }
+            .ok_or("项目没有此版本")?,
+        )
+        .map_err(|e| e.to_string())?,
+        _ => return Err("未知版本".into()),
+    };
     let n = doc.images.len();
     if doc.format != "liji/1"
         || n > 4096
@@ -190,14 +207,6 @@ pub(super) fn import(path: &Path) -> Result<Workspace, String> {
         })
     {
         return Err("项目索引或版本无效".into());
-    }
-    if s.adaptive
-        || s.sensitivity
-        || s.images
-            .values()
-            .any(|r| r.calibration.is_some() || r.measures.iter().any(|q| q.expected_um.is_some()))
-    {
-        return Err("含自适应、敏感性或参考标准，请在 Python 版处理".into());
     }
     let parent = path.canonicalize().map_err(|e| e.to_string())?;
     let root = local(parent.parent().ok_or("缺少目录")?, &doc.source)?;
@@ -285,6 +294,8 @@ pub(super) fn import(path: &Path) -> Result<Workspace, String> {
         }
         v.settings = Settings {
             geodesic: false,
+            adaptive: s.adaptive,
+            sensitivity: s.sensitivity,
             min_um: s.min_d,
             max_um: s.max_d,
             offset: s.offset,
@@ -310,9 +321,14 @@ pub(super) fn import(path: &Path) -> Result<Workspace, String> {
             }
             v.level = level.to_string();
         }
+        v.note = "已导入 Python 记录及 ROI · 请另存为 .lijn".into();
         if let Some(r) = s.images.get(&i.to_string()) {
             let factor = v.calibration()?;
+            v.checks.calibration = r.calibration;
             for entry in &r.measures {
+                if let Some(um) = entry.expected_um {
+                    v.checks.reference_um.insert(v.records.len(), um);
+                }
                 let q = &entry.query;
                 if q.points.len() > 4096
                     || q.kind == "width"
@@ -324,15 +340,30 @@ pub(super) fn import(path: &Path) -> Result<Workspace, String> {
                 v.records.push((q.clone(), value, factor));
             }
             if let Some((outline, excluded)) = r.roi.last() {
+                for (p, e) in &r.roi[..r.roi.len() - 1] {
+                    v.roi_history.push(Region {
+                        points: p.clone(),
+                        exclusions: e.clone(),
+                        ..Default::default()
+                    });
+                }
                 v.region.points = outline.clone();
                 v.region.exclusions = excluded.clone();
-                v.analyze()?;
+                match v.analyze() {
+                    Ok(()) => (),
+                    Err("uniform") => {
+                        v.note = "已保留 ROI · 灰度单一，无法自动分割，请核对阈值".into()
+                    }
+                    Err(e) => return Err(e.into()),
+                }
             }
             replay(v, r)?;
         }
-        v.note = "已导入 Python 已保存版本及当前 ROI · 请另存为 .lijn".into();
     }
-    w.status = "已核对原图 · 导入已保存版本，未读取草稿".into();
+    w.status = format!(
+        "已核对原图 · 导入 Python {}，请另存",
+        ["已保存版本", "草稿", "上一版"][revision]
+    );
     w.validate_import()?;
     Ok(w)
 }

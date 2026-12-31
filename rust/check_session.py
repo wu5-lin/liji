@@ -27,6 +27,7 @@ def verify_python(run, source, length):
         doc = store.document(file, data)
         groups = [f"P{x[3]}" for x in data.entries]
         counts = []
+        checks = []
         for i, ((um, width, row, left, right), _) in enumerate(data.bars):
             gray = data.gray_for(i)
             mask = build_valid_mask(*gray.shape, dict(row=row, left=left, right=right))
@@ -36,6 +37,14 @@ def verify_python(run, source, length):
             df, keep = cv.analyze(image, labels, um / width, 0.5, 20, drop_border=True,
                                   gray=image, diameters_only=True)
             counts.append(len(df))
+            expected = []
+            for offset in (-1, 1):
+                changed = cv.split_connected(cv.binary_mask(cv.preprocess(image), offset=offset),
+                                             use_watershed=True)
+                other, _ = cv.analyze(image, changed, um / width, 0.5, 20, drop_border=True,
+                                      gray=image, diameters_only=True)
+                expected.extend([len(other), np.median(other["equivalent_diameter_area"])])
+            checks.append((labels, np.flatnonzero(keep)+1, expected))
             if not i:
                 target = int(np.flatnonzero(keep)[0]) + 1
                 y, x = np.argwhere(labels == target)[0].tolist()
@@ -46,10 +55,12 @@ def verify_python(run, source, length):
                               edits=[edit], digest=digest(labels))
         doc["saved"] = dict(index=0, mode="grains", scale="", images={"0": record},
                             groups=groups, min_d=0.5, max_d=20, offset=0, ws=True, invert=False,
-                            adaptive=False, sensitivity=False, border=True, auto=True, dark=False,
+                            adaptive=False, sensitivity=True, border=True, auto=True, dark=False,
                             panel_mask=True, level=None, lines=2, spacing=4, measure_tool="length",
                             roi_tool="rect", particle_tool="exclude")
         store.restore(data, doc, "saved")
+        doc["draft"] = dict(doc["saved"], groups=["draft"]*len(groups))
+        doc["previous"] = dict(doc["saved"], groups=["previous"]*len(groups))
         project = folder / "python.liji"
         store.write(project, doc)
         original = project.read_bytes()
@@ -61,6 +72,19 @@ def verify_python(run, source, length):
         assert [v["count"] for v in fields] == counts
         assert [v["group"] for v in fields] == groups
         assert len(fields[0]["edits"]) == 1 and all(v["legacy"] for v in fields)
+        import csv
+        with (before / "measurement_quality.csv").open(encoding="utf8") as f:
+            rows = list(csv.DictReader(f))
+        assert rows[0]["sensitivity"] == "manual_edits"
+        for i, ((labels, ids, expected), row) in enumerate(zip(checks, rows, strict=True)):
+            if not i:
+                continue
+            with np.load(before / f"field-{i+1:03}.npz", allow_pickle=False) as archive:
+                np.testing.assert_array_equal(archive["labels"], labels)
+                np.testing.assert_array_equal(archive["keep_ids"], ids)
+            vals = [float(row[key]) for key in ("n_minus_1", "d50_minus_1_um", "n_plus_1", "d50_plus_1_um")]
+            np.testing.assert_allclose(vals, expected, rtol=1e-12, atol=1e-12)
+        print("NPZ and Otsu sensitivity parity OK")
         with tempfile.TemporaryDirectory() as restored:
             dest = Path(restored)
             shutil.copyfile(folder / "analysis.lijn", dest / "analysis.lijn")
@@ -68,7 +92,17 @@ def verify_python(run, source, length):
             after = run(dest)
             assert {p.name: p.read_bytes() for p in before.iterdir()} == {
                 p.name: p.read_bytes() for p in after.iterdir()}
-        print("Python migration, edited field, groups and second restore OK", counts)
+        for revision in ("draft", "previous"):
+            with tempfile.TemporaryDirectory() as tmp_revision:
+                dest = Path(tmp_revision)
+                shutil.copyfile(file, dest / "input.png")
+                shutil.copyfile(project, dest / "python.liji")
+                (dest / "legacy.flag").touch()
+                (dest / (revision + ".flag")).touch()
+                snapshot = json.loads((run(dest) / "fields.json").read_text())["fields"]
+                assert [v["group"] for v in snapshot] == [revision] * len(groups)
+                assert [v["count"] for v in snapshot] == counts
+        print("Python saved/draft/previous, edited field, groups and second restore OK", counts)
 
 
 def verify(exe, source, length):

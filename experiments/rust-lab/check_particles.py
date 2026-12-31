@@ -19,7 +19,7 @@ import particle_analysis_cv as cv
 def compare(args):
     data = open_data(args.source, args.um)
     settings = dict(min_um=args.minimum, max_um=args.maximum, offset=args.offset,
-                    dark=args.dark, split=not args.no_split, drop_border=True)
+                    adaptive=args.adaptive, dark=args.dark, split=not args.no_split, drop_border=True)
     rows = []
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
@@ -37,8 +37,10 @@ def compare(args):
                 prefix = root / f"{i}.{k}"
                 start = time.perf_counter()
                 image = apply_valid_mask(gray, mask)
-                binary = cv.binary_mask(cv.preprocess(image), offset=args.offset, invert=args.dark)
-                labels = cv.split_connected(binary, use_watershed=not args.no_split)
+                binary = cv.binary_mask(cv.preprocess(image), offset=args.offset, invert=args.dark,
+                                        use_adaptive=args.adaptive)
+                labels = cv.split_connected(binary, use_watershed=not args.no_split,
+                                            fill_holes=not args.adaptive)
                 df, keep = cv.analyze(image, labels, scale, args.minimum, args.maximum,
                                       drop_border=True, gray=image, diameters_only=True)
                 elapsed = time.perf_counter()-start
@@ -78,6 +80,7 @@ if __name__ == "__main__":
     parser.add_argument("source", type=Path)
     parser.add_argument("um", type=float)
     parser.add_argument("report", type=Path)
+    parser.add_argument("--adaptive", action="store_true")
     parser.add_argument("--dark", action="store_true")
     parser.add_argument("--no-split", action="store_true")
     parser.add_argument("--offset", type=int, default=0)

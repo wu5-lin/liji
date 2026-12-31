@@ -27,9 +27,6 @@ impl Plan {
         if self.geodesic && !self.ws {
             return Err("晶界增强需要拆分".into());
         }
-        if self.adaptive || self.sensitivity {
-            return Err("模板需要自适应阈值或敏感性分析，当前版本暂不支持，未应用".into());
-        }
         if !(0. <= self.min_d
             && self.min_d < self.max_d
             && self.max_d <= 1_000_000.
@@ -42,6 +39,8 @@ impl Plan {
         }
         Ok(Settings {
             geodesic: self.geodesic,
+            adaptive: self.adaptive,
+            sensitivity: self.sensitivity,
             min_um: self.min_d,
             max_um: self.max_d,
             offset: self.offset,
@@ -76,8 +75,8 @@ pub fn write_template(path: &Path, s: Settings) -> Result<(), String> {
         geodesic: s.geodesic,
         border: s.drop_border,
         invert: s.dark,
-        adaptive: false,
-        sensitivity: false,
+        adaptive: s.adaptive,
+        sensitivity: s.sensitivity,
     };
     parameters.settings()?;
     let doc = Template {

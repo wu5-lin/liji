@@ -14,6 +14,10 @@ pub struct Settings {
     pub split: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub geodesic: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub adaptive: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sensitivity: bool,
     pub drop_border: bool,
 }
 impl Default for Settings {
@@ -25,6 +29,8 @@ impl Default for Settings {
             dark: false,
             split: true,
             geodesic: false,
+            adaptive: false,
+            sensitivity: false,
             drop_border: true,
         }
     }
@@ -115,8 +121,54 @@ fn visit(image: &mut [u8], w: usize, value: u8, diagonal: bool, mut handle: impl
 fn edge(i: usize, w: usize, n: usize) -> bool {
     i < w || i >= n - w || i.is_multiple_of(w) || i % w == w - 1
 }
+// OpenCV adaptiveThreshold with Gaussian C, replicated edges and 8-bit rounding.
+// Python uses THRESH_BINARY_INV before its optional invert flag.
+fn local_mask(img: &[u16], w: usize, invert: bool) -> Vec<u8> {
+    let h = img.len() / w;
+    let weights: [f64; 26] = std::array::from_fn(|i| (-(i as f64).powi(2) / 128.).exp());
+    let sum = weights[0] + 2. * weights[1..].iter().sum::<f64>();
+    let k = weights.map(|x| (x / sum) as f32);
+    let mut tmp = vec![0f32; img.len()];
+    for (row, out) in img.chunks_exact(w).zip(tmp.chunks_exact_mut(w)) {
+        for (x, v) in out.iter_mut().enumerate() {
+            *v = row[x] as f32 * k[0];
+            for (d, &a) in k.iter().enumerate().skip(1) {
+                *v = a.mul_add(
+                    (row[x.saturating_sub(d)] + row[(x + d).min(w - 1)]) as f32,
+                    *v,
+                );
+            }
+        }
+    }
+    let mut result = Vec::with_capacity(img.len());
+    let mut mean = vec![0f32; w];
+    for y in 0..h {
+        for (v, t) in mean.iter_mut().zip(&tmp[y * w..]) {
+            *v = *t * k[0];
+        }
+        for (d, &a) in k.iter().enumerate().skip(1) {
+            let lo = y.saturating_sub(d) * w;
+            let hi = (y + d).min(h - 1) * w;
+            for x in 0..w {
+                mean[x] = a.mul_add(tmp[lo + x] + tmp[hi + x], mean[x]);
+            }
+        }
+        result.extend(
+            mean.iter()
+                .zip(&img[y * w..])
+                .map(|(m, &v)| u8::from((v as f32 <= m.round_ties_even() - 15.) ^ invert)),
+        );
+    }
+    result
+}
 fn binary(gray: &[u16], w: usize, s: Settings, bits: u8) -> Result<(Vec<u8>, i32), &'static str> {
     let img = blur(gray, w);
+    if s.adaptive {
+        if bits != 8 {
+            return Err("自适应高斯阈值仅支持 8 位，请对 16 位原图使用全局模式");
+        }
+        return Ok((local_mask(&img, w, s.dark), -1));
+    }
     let mut hist = vec![0; 1usize << bits];
     let unit = if bits == 16 { 257.0 } else { 1.0 };
     for &v in &img {

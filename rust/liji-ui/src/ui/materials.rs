@@ -479,8 +479,9 @@ impl Lab {
             .ok_or("请选择其他目录")?;
         fs::create_dir(&dir).map_err(|e| e.to_string())?;
         self.export_masks(&dir)?;
+        self.export_checks(&dir)?;
         let mut html=String::from("<!doctype html><meta charset=utf-8><title>Liji · Materials</title><style>body{max-width:940px;margin:3% auto;font:16px/1.6 system-ui;color:#193347}h1{border-top:6px solid teal}img{width:100%;break-inside:avoid}a{color:teal}</style><h1>材料显微分析</h1>");
-        write!(html,"<p>P{} · {} bit · {}　<a href='summary.csv'>描述统计</a>　<a href='measurements.csv'>原始数值</a>　<a href='sections.csv'>截线</a>　<a href='materials.json'>复核参数</a></p>",self.index,f.bits,unit).unwrap();
+        write!(html,"<p>P{} · {} bit · {}　<a href='summary.csv'>描述统计</a>　<a href='measurements.csv'>原始数值</a>　<a href='reference_checks.csv'>精度复核</a>　<a href='sections.csv'>截线</a>　<a href='materials.json'>复核参数</a></p>",self.index,f.bits,unit).unwrap();
         if self.grains.is_some() {
             html.push_str("<p><a href='foreground.png'>入选区域</a>　<a href='contours.png'>全部轮廓</a>　<a href='interfaces.png'>候选接触界</a>　候选边界需人工复核。</p>");
         }
