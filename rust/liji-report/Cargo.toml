@@ -7,3 +7,4 @@ publish = false
 
 [dependencies]
 serde.workspace = true
+statrs = { version = "0.18", default-features = false }

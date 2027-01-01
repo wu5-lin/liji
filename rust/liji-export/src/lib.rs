@@ -168,6 +168,7 @@ impl Export for Summary {
 }
 
 mod paper;
+mod research;
 pub use paper::report;
 pub fn font_bytes() -> impl Iterator<Item = Vec<u8>> {
     let fonts =

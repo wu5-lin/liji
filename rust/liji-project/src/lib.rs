@@ -83,6 +83,8 @@ pub struct Field {
     pub bounds: Bounds,
     pub index: usize,
     pub group: String,
+    #[serde(default)]
+    pub specimen: String,
     pub included: bool,
     pub scale: Option<f64>,
     pub bar_um: Option<f64>,
@@ -195,6 +197,8 @@ impl Document {
                     || !(-255..=255).contains(&v.settings.offset)
                     || v.group.chars().any(char::is_control)
                     || v.group.chars().count() > 64
+                    || v.specimen.chars().count() > 64
+                    || v.specimen.chars().any(char::is_control)
                     || !(1.0..=16.0).contains(&v.zoom)
                     || !matches!(v.count, 1 | 3 | 5 | 7 | 9)
                     || !(1..=999).contains(&v.spacing)

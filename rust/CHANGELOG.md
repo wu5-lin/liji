@@ -1,5 +1,15 @@
 # Liji Next
 
+## Liji Next 1.2.0 · 样品统计与分布拟合 / Specimen statistics and distribution fits
+
+在「批量与对比」中填写独立样品编号。同组、同一样品的多个视野使用相同编号。先合并该样品内的颗粒计算均值，再对独立样品等权汇总。可检查各样品的视野归属、SD、SE 和双侧 95% t 置信区间。旧项目的编号默认为空。
+
+新增正态与对数正态拟合、AIC、累积分布最大差值 D、经验累积分布曲线及样品均值区间图。导出 HTML、CSV、JSON 和可编辑 SVG。拟合用于描述入选颗粒，不能证明组间显著性。
+
+In Batch & Compare, reuse a specimen ID across fields from the same physical specimen within each group. Each specimen contributes one mean. Review field assignments and export SD, SE, two-sided 95% t intervals, empirical CDF plots and descriptive normal and lognormal fits. IDs remain blank for older projects.
+
+Only assign separate IDs to independent specimens. Missing IDs, empty specimens or fewer than two valid specimens suppress the interval. Save a copy before migration.
+
 ## Liji Next 1.1.0 · 形貌与局部分析 / Morphology and local analysis
 
 - 颗粒识别后打开「形貌明细表」。在查看模式点图选行，点击表格行定位颗粒。新增费雷特径、周长、长宽比、圆形度、实心度、偏心率、方向及等效椭圆轴长。

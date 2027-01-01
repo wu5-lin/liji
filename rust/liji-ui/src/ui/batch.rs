@@ -1,22 +1,29 @@
 use super::*;
+use charts::study::{studies, Input, Study};
 use liji_export::Export;
 use std::{fs, io, path::Path};
 
 // Compare exact inputs. Group order and every diameter affect the displayed statistics.
 pub(super) struct Cached {
-    inputs: Vec<(String, Vec<f64>)>,
+    inputs: Vec<Input>,
+    research: Vec<Study>,
     result: charts::Summary,
 }
 impl Cached {
     fn matches(&self, w: &Workspace) -> bool {
-        let mut iter = w
-            .selected()
-            .filter_map(|v| Some((v.group.trim(), &v.grains.as_ref()?.report.particles)));
-        for (name, values) in &self.inputs {
-            let Some((group, items)) = iter.next() else {
+        let mut iter = w.selected().filter_map(|v| {
+            Some((
+                v.group.trim(),
+                v.specimen.trim(),
+                &v.grains.as_ref()?.report.particles,
+            ))
+        });
+        for (name, id, values) in &self.inputs {
+            let Some((group, specimen, items)) = iter.next() else {
                 return false;
             };
             if name != group
+                || id != specimen
                 || values.len() != items.len()
                 || values
                     .iter()
@@ -40,6 +47,9 @@ impl Workspace {
         for v in self.selected() {
             if v.index == 0 && self.selected().any(|o| o.file == v.file && o.index > 0) {
                 return Err("同一文件不能同时纳入整图和子图".into());
+            }
+            if v.specimen.chars().any(char::is_control) || v.specimen.chars().count() > 64 {
+                return Err(lang("样品编号无效", "Invalid specimen ID").into());
             }
             if v.group.trim().is_empty() || v.group.chars().any(char::is_control) {
                 return Err("请填写组名".into());
@@ -94,10 +104,11 @@ impl Workspace {
         );
         Ok(())
     }
-    fn summary_inputs(&self) -> impl Iterator<Item = (String, Vec<f64>)> + '_ {
+    fn summary_inputs(&self) -> impl Iterator<Item = Input> + '_ {
         self.selected().filter_map(|v| {
             Some((
                 v.group.trim().to_owned(),
+                v.specimen.trim().to_owned(),
                 v.grains
                     .as_ref()?
                     .report
@@ -109,7 +120,7 @@ impl Workspace {
         })
     }
     fn summary(&self) -> charts::Summary {
-        charts::pool(self.summary_inputs())
+        charts::pool(self.summary_inputs().map(|(g, _, v)| (g, v)))
     }
     fn refresh_summary(&mut self) {
         if self.summary_cache.as_ref().is_some_and(|c| c.matches(self)) {
@@ -117,7 +128,8 @@ impl Workspace {
         }
         let inputs: Vec<_> = self.summary_inputs().collect();
         self.summary_cache = Some(Cached {
-            result: charts::pool(inputs.iter().cloned()),
+            result: charts::pool(inputs.iter().cloned().map(|(g, _, v)| (g, v))),
+            research: studies(&inputs),
             inputs,
         });
     }
@@ -143,7 +155,7 @@ impl Workspace {
                 .position(|g| g.name == v.group.trim())
                 .unwrap()
                 + 1;
-            manifest.push(serde_json::json!({"csv":name,"group_id":format!("G{gid}"),"group":v.group.trim(),
+            manifest.push(serde_json::json!({"csv":name,"specimen":v.specimen.trim(),"group_id":format!("G{gid}"),"group":v.group.trim(),
                 "file":v.file.as_ref().and_then(|p|p.file_name()).map(|s|s.to_string_lossy()),
                 "bits":v.frame.as_ref().unwrap().bits,"panel":v.index,"bounds":v.bounds,"um_per_px":r.scale,"bar_um":v.applied,
                 "legacy":v.legacy,"mask_annotations":v.grain_mask,"settings":r.settings,
@@ -151,7 +163,13 @@ impl Workspace {
         }
         summary.save(&dir)?;
         fs::write(dir.join("measurement_quality.csv"), quality)?;
-        liji_export::report(&dir, &summary, &manifest, english())?;
+        liji_export::report(
+            &dir,
+            &summary,
+            &manifest,
+            english(),
+            &studies(&self.summary_inputs().collect::<Vec<_>>()),
+        )?;
         fs::write(
             dir.join("fields.json"),
             serde_json::to_vec_pretty(&serde_json::json!({
@@ -210,7 +228,7 @@ impl Workspace {
     }
     fn batch_body(&mut self, ui: &mut egui::Ui) {
         let width = (ui.ctx().screen_rect().width() - 84.).max(790.);
-        let gap = ((width - 750.) / 7.).clamp(12., 64.);
+        let gap = ((width - 865.) / 8.).clamp(12., 64.);
         egui::Frame::new()
             .fill(surface())
             .inner_margin(16)
@@ -262,7 +280,7 @@ impl Workspace {
                                 for t in [
                                     t("纳入"),
                                     t("文件 / 面板"),
-                                    t("组名"),
+                                    t("组名"),lang("独立样品编号","Specimen ID"),
                                     "µm/px",
                                     t("颗粒数"),
                                     t("修正"),
@@ -283,9 +301,10 @@ impl Workspace {
                                     ui.add(
                                         egui::TextEdit::singleline(&mut v.group)
                                             .char_limit(14)
-                                            .desired_width(172.)
-                                            .min_size(Vec2::new(172., 28.)),
+                                            .desired_width(128.)
+                                            .min_size(Vec2::new(128., 28.)),
                                     );
+                                    ui.add(egui::TextEdit::singleline(&mut v.specimen).hint_text(lang("未指定","Unassigned")).char_limit(64).desired_width(118.).min_size(Vec2::new(118.,28.))).on_hover_text(lang("同组同一样品的视野请填相同编号，留空不计算该组置信区间。","Reuse IDs for fields of one specimen within each group. Blank disables the group CI."));
                                     ui.label(
                                         v.calibration()
                                             .ok()
@@ -487,9 +506,191 @@ impl Workspace {
                     ui.end_row();
                 }
             });
+        ui.add_space(14.);
+        research_panel(ui, &self.summary_cache.as_ref().unwrap().research);
     }
 }
 
+fn research_panel(ui: &mut egui::Ui, groups: &[Study]) {
+    ui.heading(
+        RichText::new(lang("03   独立样品与区间", "03   Independent specimens"))
+            .size(18.)
+            .color(ink()),
+    );
+    ui.label(lang("同组同编号的视野合并为一个样品。样品等权，双侧 95% t 区间要求独立且近似正态的样品均值。","Fields sharing an ID form one specimen per group. Equal weights and two-sided 95% t intervals assume independent, approximately normal specimen means."));
+    egui::Grid::new("independent-specimens")
+        .striped(true)
+        .min_row_height(30.)
+        .spacing([22., 5.])
+        .show(ui, |ui| {
+            for t in [
+                t("组名"),
+                lang("有效 / 总样品", "Valid / total"),
+                lang("均值 µm", "Mean µm"),
+                "SD",
+                "SE",
+                "95% CI (µm)",
+                lang("复核", "Review"),
+            ] {
+                ui.strong(t);
+            }
+            ui.end_row();
+            let fmt = |v: Option<f64>| v.map_or_else(|| "—".into(), |x| format!("{x:.5}"));
+            for g in groups {
+                let n = g.specimens.iter().filter(|p| p.particles.is_some()).count();
+                let a = g.specimen_means.as_ref();
+                ui.strong(&g.group);
+                ui.label(format!("{n} / {}", g.specimens.len()));
+                ui.label(fmt(a.map(|s| s.mean)));
+                ui.label(fmt(a.and_then(|s| s.sd)));
+                ui.label(fmt(g.se));
+                ui.colored_label(
+                    accent(),
+                    g.ci95
+                        .map_or_else(|| "—".into(), |[l, h]| format!("{l:.5} – {h:.5}")),
+                );
+                if g.unassigned_fields > 0 {
+                    ui.colored_label(
+                        warn(),
+                        bi_format!(
+                            "{} 个视野未填编号",
+                            "{} fields without IDs",
+                            g.unassigned_fields
+                        ),
+                    );
+                } else if a.is_none() {
+                    ui.colored_label(warn(), lang("存在空样品", "Empty specimen"));
+                } else if n < 2 {
+                    ui.label(lang("至少两个样品", "Need ≥2 specimens"));
+                } else {
+                    ui.label(lang("请确认独立性", "Check independence"));
+                }
+                ui.end_row();
+            }
+        });
+
+    if groups.iter().any(|g| !g.specimens.is_empty()) {
+        ui.collapsing(
+            lang(
+                "样品明细 · 核对视野归属",
+                "Specimen details · review field assignment",
+            ),
+            |ui| {
+                egui::Grid::new("specimen_list")
+                    .striped(true)
+                    .spacing([24., 6.])
+                    .show(ui, |ui| {
+                        for h in [
+                            t("组名"),
+                            lang("样品编号", "Specimen"),
+                            lang("导出视野序号", "Export field numbers"),
+                            t("颗粒数"),
+                            lang("均值 µm", "Mean µm"),
+                            "D50 µm",
+                        ] {
+                            ui.strong(h);
+                        }
+                        ui.end_row();
+                        for g in groups {
+                            for p in &g.specimens {
+                                ui.label(&g.group);
+                                ui.strong(&p.id);
+                                let names = p
+                                    .fields
+                                    .iter()
+                                    .map(usize::to_string)
+                                    .collect::<Vec<_>>()
+                                    .join(", ");
+                                ui.add_sized([180., 24.], egui::Label::new(&names).truncate())
+                                    .on_hover_text(&names);
+                                if let Some(m) = &p.particles {
+                                    ui.label(m.n.to_string());
+                                    ui.label(format!("{:.5}", m.mean));
+                                    ui.label(format!("{:.5}", m.d10_d50_d90[1]));
+                                } else {
+                                    ui.label("0");
+                                    ui.label("—");
+                                    ui.label("—");
+                                }
+                                ui.end_row();
+                            }
+                        }
+                    });
+            },
+        );
+    }
+    ui.add_space(12.);
+    ui.heading(
+        RichText::new(lang("04   颗粒分布拟合", "04   Particle distribution fits"))
+            .size(18.)
+            .color(ink()),
+    );
+    ui.small(lang("按颗粒拟合。D 为累积分布最大差值，同组 AIC 较小表示相对拟合更好。无显著性检验。","Particle-level fits. D is the maximum CDF gap. Compare AIC within a group only. No significance test."));
+    for (i, g) in groups.iter().enumerate() {
+        ui.push_id(i, |ui| {
+            ui.group(|ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong(format!(
+                        "G{}   {}   ·   n = {}",
+                        i + 1,
+                        g.group,
+                        g.ordered.len()
+                    ));
+                    if g.normal.is_none() {
+                        ui.label(lang(
+                            "需要至少三个且不全相同的粒径",
+                            "Need ≥3 diameters with variation",
+                        ));
+                    }
+                });
+                if let (Some(n), Some(l)) = (&g.normal, &g.lognormal) {
+                    ui.horizontal(|ui| {
+                        let (rect, _) =
+                            ui.allocate_exact_size(Vec2::new(260., 96.), egui::Sense::hover());
+                        let painter = ui.painter_at(rect);
+                        painter.rect_filled(rect, 4., tint());
+                        let max = g.ordered[g.ordered.len() - 1] * 1.05;
+                        let pos = |x: f64, y: f64| {
+                            Pos2::new(
+                                rect.left() + rect.width() * (x / max) as f32,
+                                rect.bottom() - rect.height() * y as f32,
+                            )
+                        };
+                        let mut previous = [pos(0., 0.), pos(0., n.cdf(0., false)), pos(0., 0.)];
+                        let colors = [ink(), accent(), Color32::from_rgb(214, 122, 48)];
+                        for j in 1..=130 {
+                            let x = max * j as f64 / 130.;
+                            let y = g.ordered.partition_point(|&v| v <= x) as f64
+                                / g.ordered.len() as f64;
+                            for (k, value) in
+                                [y, n.cdf(x, false), l.cdf(x, true)].into_iter().enumerate()
+                            {
+                                let point = pos(x, value);
+                                painter.line_segment(
+                                    [previous[k], point],
+                                    Stroke::new(1.7_f32, colors[k]),
+                                );
+                                previous[k] = point;
+                            }
+                        }
+                        ui.vertical(|ui| {
+                            ui.colored_label(ink(), format!("ECDF   0 – {max:.4} µm  /  0 – 100%"));
+                            for (name, f, c) in [
+                                (lang("正态", "Normal"), n, colors[1]),
+                                (lang("对数正态", "Lognormal"), l, colors[2]),
+                            ] {
+                                ui.colored_label(
+                                    c,
+                                    format!("{name}    AIC {:.3}    D {:.5}", f.aic, f.ks_distance),
+                                );
+                            }
+                        });
+                    });
+                }
+            });
+        });
+    }
+}
 #[cfg(test)]
 impl Workspace {
     pub(super) fn check_cached(&mut self, expected: bool) {

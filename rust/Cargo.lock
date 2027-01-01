@@ -73,6 +73,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "approx"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cab112f0a86d568ea0e627cc1d6be74a1e9cd55214684db5561995f6dad897c6"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
 name = "arboard"
 version = "3.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1535,7 +1544,7 @@ dependencies = [
 
 [[package]]
 name = "liji-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "image",
  "serde",
@@ -1543,7 +1552,7 @@ dependencies = [
 
 [[package]]
 name = "liji-export"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "ab_glyph",
  "image",
@@ -1553,7 +1562,7 @@ dependencies = [
 
 [[package]]
 name = "liji-measure"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "liji-core",
  "serde",
@@ -1561,7 +1570,7 @@ dependencies = [
 
 [[package]]
 name = "liji-particle"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "liji-measure",
  "serde",
@@ -1569,7 +1578,7 @@ dependencies = [
 
 [[package]]
 name = "liji-project"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "crc32fast",
  "liji-core",
@@ -1581,14 +1590,15 @@ dependencies = [
 
 [[package]]
 name = "liji-report"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "serde",
+ "statrs",
 ]
 
 [[package]]
 name = "liji-ui"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "eframe",
  "image",
@@ -2752,6 +2762,16 @@ name = "static_assertions"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
+
+[[package]]
+name = "statrs"
+version = "0.18.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2a3fe7c28c6512e766b0874335db33c94ad7b8f9054228ae1c2abd47ce7d335e"
+dependencies = [
+ "approx",
+ "num-traits",
+]
 
 [[package]]
 name = "strum"

@@ -43,6 +43,7 @@ impl Lab {
             bounds: self.bounds,
             index: self.index,
             group: self.group.clone(),
+            specimen: self.specimen.clone(),
             included: self.included,
             scale: self.calibration()?,
             bar_um: self.applied,
@@ -98,6 +99,7 @@ impl Lab {
             v.scale = s.to_string();
         }
         v.group = state.group;
+        v.specimen = state.specimen;
         v.included = state.included;
         v.show_bar = state.show_bar;
         v.settings = state.settings;

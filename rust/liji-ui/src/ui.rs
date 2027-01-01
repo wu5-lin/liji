@@ -70,6 +70,7 @@ struct Lab {
     grain_view: bool,
     included: bool,
     group: String,
+    specimen: String,
     changes: Vec<Change>,
     mode: Tool,
     picks: Vec<Point>,
@@ -1338,6 +1339,7 @@ impl Workspace {
             true,
         );
         replacement.group = view.group.clone();
+        replacement.specimen = view.specimen.clone();
         replacement.included = view.included;
         replacement.settings = view.settings;
         replacement.legacy = view.legacy;

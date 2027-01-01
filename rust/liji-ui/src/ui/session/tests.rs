@@ -894,3 +894,26 @@ fn real_regions_partition() {
     assert!(count > 0);
     eprintln!("Verified ROI partitions and morphology for {count} particles");
 }
+
+#[test]
+fn specimen_roundtrip_and_safe_labels() {
+    let d = Scratch::new();
+    let mut w = basic(8);
+    w.views[0].measure_grains().unwrap();
+    w.check_cached(false);
+    w.views[0].specimen = "样品 <A> & B".into();
+    w.check_cached(false);
+    w.check_cached(true);
+    let p = d.0.join("units.lijn");
+    w.save_project(&p).unwrap();
+    let mut next = Workspace::default();
+    next.recover(&p).unwrap();
+    assert_eq!(next.views[0].specimen, "样品 <A> & B");
+    let dir = next.export_set(&d.0).unwrap();
+    let svg = fs::read_to_string(dir.join("intervals-1.svg")).unwrap();
+    assert!(svg.contains("样品 &lt;A&gt; &amp; B"));
+    let data: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("study.json")).unwrap()).unwrap();
+    assert!(data[0]["ci95"].is_null());
+    assert_eq!(data[0]["specimens"][0]["fields"][0], 1);
+}

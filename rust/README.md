@@ -1,6 +1,26 @@
-# Liji Next v1.1.0
+# Liji Next v1.2.0
 
 An offline Windows, macOS and Linux application for calibrated microscopy, particle analysis, reversible edits and multi-field comparison. The new Cargo workspace is independent of the Python desktop app and the earlier Rust Lab experiments. The installer uses a separate application directory. Windows builds are unsigned. macOS bundles have a local ad hoc signature and are not notarized.
+
+## Liji Next 1.2.0 · 样品统计与分布拟合 / Specimen statistics and distribution fits
+
+在「批量与对比」中填写独立样品编号。同组、同一样品的多个视野使用相同编号。先合并该样品内的颗粒计算均值，再对独立样品等权汇总。可检查各样品的视野归属、SD、SE 和双侧 95% t 置信区间。旧项目的编号默认为空。
+
+新增正态与对数正态拟合、AIC、累积分布最大差值 D、经验累积分布曲线及样品均值区间图。导出 HTML、CSV、JSON 和可编辑 SVG。拟合用于描述入选颗粒，不能证明组间显著性。
+
+In Batch & Compare, reuse a specimen ID across fields from the same physical specimen within each group. Each specimen contributes one mean. Review field assignments and export SD, SE, two-sided 95% t intervals, empirical CDF plots and descriptive normal and lognormal fits. IDs remain blank for older projects.
+
+Only assign separate IDs to independent specimens. Missing IDs, empty specimens or fewer than two valid specimens suppress the interval. Save a copy before migration.
+
+### 统计口径 / Methods
+
+- 标识在组内有效，首尾空白忽略。例：样品 A 的两个视野均填 A，另一个独立样品填 B。不要按面板自动编号。不同组之间不执行配对检验。样品均值按该样品内所有入选颗粒计算，因此颗粒较多的视野权重较高。空视野保留记录，空样品无均值。
+- SD 使用样品均值的样本标准差，SE = SD / √n。组均值双侧 95% 区间采用自由度 n−1 的 Student t 分位数。要求独立、近似正态的样品均值，样品很少时应谨慎解释。不截断负下限。缺编号、存在空样品或不足两个独立样品时不报告区间。
+- 分布模型按组汇总颗粒，至少三个且不全相同。正态模型拟合直径（µm），对数正态模型拟合 ln(直径 / 1 µm)，位置偏移固定为 0。两者采用极大似然估计。AIC 在原始直径尺度计算，D 为经验分布与拟合分布的最大绝对差，不是 p 值。筛选范围、分割和同一样品内的相关性均影响解释。
+- 导出 specimens.csv、intervals.csv、fits.csv 以及 study.json。G1、S1 等为导出序号，样品编号及对应的视野序号见 JSON 和 HTML。cdf-G*.svg 展示阶梯经验分布和拟合曲线，intervals-*.svg 展示样品均值、等权均值和区间。无样品编号时保留颗粒分析。
+- Specimen IDs are group-local and trimmed. Pool particles within each specimen, then weight specimen means equally. Sample SD and SE describe specimen means. The two-sided Student t interval uses n−1 degrees of freedom and assumes independent, approximately normal specimen means. Negative bounds are retained. No automatic assignment or paired comparison.
+- Both models use pooled retained diameters and maximum likelihood. Lognormal parameters describe natural logs of diameters in µm with zero shift. AIC includes the lognormal Jacobian. D is a descriptive CDF distance. Selection thresholds and within-specimen dependence limit interpretation. At least three observations with variation are required.
+- For a local independent check, run `python rust/check_study.py <comparison-directory>` with NumPy and SciPy installed. Desktop builds need neither package.
 
 ## v1.1.0 定量分析 / Quantitative analysis
 
@@ -119,7 +139,7 @@ Use the Materials panel for number-weighted grain equivalent diameters after seg
 
 ## Build and verify
 
-Use a recent stable Rust toolchain and Python 3 on the target platform. Windows x64 packaging requires NSIS 3. On macOS (Apple Silicon or Intel) extract the ZIP and open Liji Next.app. On Linux (x64 or arm64) install Noto Sans CJK, a desktop portal and OpenGL, extract the tar.gz and launch Liji-Next/liji-next. The GitHub Actions workflow lists build dependencies. Each build creates an archive and SHA256SUMS.txt under dist/liji-next/v1.1.0. Test input and reports stay local. Do not commit projects or original images.
+Use a recent stable Rust toolchain and Python 3 on the target platform. Windows x64 packaging requires NSIS 3. On macOS (Apple Silicon or Intel) extract the ZIP and open Liji Next.app. On Linux (x64 or arm64) install Noto Sans CJK, a desktop portal and OpenGL, extract the tar.gz and launch Liji-Next/liji-next. The GitHub Actions workflow lists build dependencies. Each build creates an archive and SHA256SUMS.txt under dist/liji-next/v1.2.0. Test input and reports stay local. Do not commit projects or original images.
 
 ```powershell
 cargo test --manifest-path rust/Cargo.toml --workspace --release --locked

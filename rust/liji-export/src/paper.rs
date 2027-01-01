@@ -10,7 +10,13 @@ fn escape(s: &str) -> String {
 fn number(v: Option<f64>) -> String {
     v.map(|x| format!("{x:.6}")).unwrap_or_else(|| "—".into())
 }
-pub fn report(dir: &Path, s: &Summary, fields: &[Value], en: bool) -> io::Result<()> {
+pub fn report(
+    dir: &Path,
+    s: &Summary,
+    fields: &[Value],
+    en: bool,
+    studies: &[liji_report::study::Study],
+) -> io::Result<()> {
     let local = |zh, en_text| if en { en_text } else { zh };
     let mut html = String::from(
         r#"<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Liji · 颗粒分析报告</title><style>body{color:#173247;font:15px/1.65 system-ui,sans-serif;margin:4% auto;max-width:980px;padding:0 3%}header{border-top:6px solid #08776f;padding-top:18px}h1{margin:4px 0}b,h2,a{color:#08776f}table{font-size:13px;border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}td,th{padding:8px;border-bottom:1px solid #cedee2;text-align:right;overflow-wrap:anywhere}td:first-child,th:first-child{text-align:left}th{background:#eaf4f4}img{width:100%}tr,article,img{break-inside:avoid}article{padding:12px 0;border-bottom:1px solid #cedee2;overflow-wrap:anywhere}@media print{body{margin:0;font-size:10pt}img{break-before:page}a{text-decoration:none}}</style><header><b>LIJI NEXT &nbsp; / &nbsp; MORPHOMETRY</b><h1>颗粒尺寸分析报告</h1>"#,
@@ -71,6 +77,7 @@ pub fn report(dir: &Path, s: &Summary, fields: &[Value], en: bool) -> io::Result
             write!(html, r#"<img src="comparison-{n}.svg" alt="分组对比 {n}">"#).unwrap();
         }
     }
+    html.push_str(&crate::research::export(dir, studies, en)?);
     html.push_str(local("<p><a href=\"fields.json\">完整分析参数</a> · <a href=\"summary.csv\">汇总数据</a></p></html>","<p><a href=\"fields.json\">Analysis parameters</a> · <a href=\"summary.csv\">Summary</a></p></html>"));
     std::fs::write(dir.join("report.html"), html)
 }
