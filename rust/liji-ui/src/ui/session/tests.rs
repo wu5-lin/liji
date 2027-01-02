@@ -917,3 +917,42 @@ fn specimen_roundtrip_and_safe_labels() {
     assert!(data[0]["ci95"].is_null());
     assert_eq!(data[0]["specimens"][0]["fields"][0], 1);
 }
+
+#[test]
+fn spatial_and_layers_roundtrip() {
+    let dir = Scratch::new();
+    let mut w = basic(8);
+    let v = &mut w.views[0];
+    v.measure_grains().unwrap();
+    v.records.push((
+        Query {
+            kind: "layers".into(),
+            points: vec![[10., 10.], [10., 22.], [10., 50.]],
+            count: 1,
+            spacing: 1.,
+        },
+        Reading {
+            value: 0.,
+            sections: vec![],
+            sd: None,
+        },
+        None,
+    ));
+    let p = dir.0.join("layers.lijn");
+    w.save_project(&p).unwrap();
+    let mut next = Workspace::default();
+    next.recover(&p).unwrap();
+    let a = next.views[0].save_materials(&dir.0).unwrap();
+    let csv = fs::read_to_string(a.join("layers.csv")).unwrap();
+    assert_eq!(csv.lines().count(), 3);
+    let xs: Vec<f64> = csv
+        .lines()
+        .skip(1)
+        .map(|r| r.split(',').nth(3).unwrap().parse().unwrap())
+        .collect();
+    let scale = next.views[0].calibration().unwrap().unwrap();
+    assert!((xs[0] - 12. * scale).abs() < 1e-12 && (xs[1] - 28. * scale).abs() < 1e-12);
+    let records = fs::read_to_string(a.join("spatial.csv")).unwrap();
+    assert_eq!(records.lines().count(), 2);
+    assert!(a.join("contacts.csv").exists() && a.join("spatial.svg").exists());
+}

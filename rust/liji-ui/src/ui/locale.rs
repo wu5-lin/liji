@@ -111,6 +111,7 @@ pub(super) fn t(value: &str) -> &str {
 "自动厚度" => "Auto thickness",
 "手动厚度" => "Manual thickness",
 "晶界截线" => "Intercept",
+"多层测厚" => "Layers",
 "连续扫描" => "Scan",
 "已拆分，切换子图核对标尺" => "Panels detected. Check each scale bar.",
 "请核对金色标尺位置并输入实际长度" => "Check the gold endpoints and enter the scale bar length.",

@@ -1,6 +1,35 @@
-# Liji Next v1.2.0
+# Liji Next v1.3.0
 
 An offline Windows, macOS and Linux application for calibrated microscopy, particle analysis, reversible edits and multi-field comparison. The new Cargo workspace is independent of the Python desktop app and the earlier Rust Lab experiments. The installer uses a separate application directory. Windows builds are unsigned. macOS bundles have a local ad hoc signature and are not notarized.
+
+## Liji Next 1.3.0 · 空间分布、团聚候选与多层测厚 / Spatial analysis and multilayer films
+
+- 颗粒与晶界新增全视野 4 × 4 质心计数、最近邻距离和团聚候选连线。直接接触和允许 1 px 背景间隔的结果分开提供。材料分析新增多层测厚、分层占比及 CSV。所有计算在本机完成。
+- Added full-field centroid maps, exact nearest neighbors, contact graphs and manual multilayer measurements. Spatial data is computed on demand and cached per segmentation. No AI or online processing.
+- Validate segmentation first. Pixel adjacency depends on resolution and splitting. A connected group alone cannot establish physical agglomeration. Layer measurements require a correctly oriented normal and consistent calibration.
+
+### 使用步骤 / Workflow
+
+1. 在 **颗粒与晶界 → 识别颗粒** 后展开空间分布。金线表示共享水平或垂直像素边，蓝线表示隔一个背景像素的额外邻接。两种口径都排除角点接触，过滤掉的标签不会作为背景桥接。连通分量至少含两个颗粒才计作群。检查分水岭分隔线、图像边缘和标尺，尤其避免跨倍率直接比较 1 px 结果。
+2. 在 **材料分析 → 多层测厚** 沿局部法线依次点击两侧外界面及其间的每个界面（按空间顺序，共 3–257 点），按 Enter。首末点确定投影轴，内部点投影必须严格递增。检查整图与自动子图范围，未标定时按 px 输出。倾斜截线会影响结果。新项目请另存，旧版本无法识别新记录。
+3. 材料报告提供逐层长度、总厚度和百分比。空间结果随材料报告及多视野对比导出。每个视野独立计算，不合并图像坐标。
+
+After particle detection, inspect the 4 × 4 raw centroid counts over the entire image and the nearest centroid distances (no edge correction, no ROI area normalization). Ties favor the lowest label. A single particle has no nearest distance. Contact groups use shared pixel edges. The inclusive graph also bridges one horizontal or vertical background pixel. Neither uses diagonal corners. In Materials → Layers, mark successive interfaces along the normal, then press Enter. Internal points project onto the first-to-last axis. Check the active crop and calibration before export.
+
+- `spatial.csv` uses zero-based mask indices, the same pixel centers as the particle table, and µm distances. `component` and `near_component` identify the strict and inclusive components by a member ID. Singletons have size 1.
+- `contacts.csv` gives shared grid-edge length in µm, sensitive to orientation. `gaps.csv` lists only the extra 1 px links. `spatial.json` summarizes the field. `spatial.svg` maps the links. Comparison files include a field prefix.
+- `layers.csv` lists ordered thicknesses, totals and percentages per manual transect. Repeated layers are not independent specimens.
+
+### Public validation / 公开数据验证
+
+[EMPS test split](https://github.com/by256/emps/tree/dd8f86d714894fd08f3db80041893982ce058dd6) · 99 image/mask pairs. From the Rust directory, set DATA to a separate local folder containing test.csv and corresponding images/ and segmaps/ PNGs. Use Python with NumPy, SciPy and Pillow.
+
+```sh
+cargo run --locked --release -p liji-ui --example emps -- "$DATA" > "$DATA/output.jsonl"
+python check_spatial.py emps "$DATA"
+```
+
+Reference labels gave 2,608 instances, 2,596 nearest distances (maximum absolute difference vs SciPy 0 px) and 2,117 contacting pairs. The 4 × 4 counts, shared edges, extra links and group sizes matched independent computations. On raw images, fixed bright and dark segmentation gave mean foreground Dice of 0.3181 and 0.5643 respectively. These are separate diagnostics. Reference-mask agreement does not measure automatic segmentation accuracy. 无可靠标尺时仅核验像素几何。标准图可验证投影计算，真实薄膜仍需人工标注或独立仪器对照。
 
 ## Liji Next 1.2.0 · 样品统计与分布拟合 / Specimen statistics and distribution fits
 
@@ -139,7 +168,7 @@ Use the Materials panel for number-weighted grain equivalent diameters after seg
 
 ## Build and verify
 
-Use a recent stable Rust toolchain and Python 3 on the target platform. Windows x64 packaging requires NSIS 3. On macOS (Apple Silicon or Intel) extract the ZIP and open Liji Next.app. On Linux (x64 or arm64) install Noto Sans CJK, a desktop portal and OpenGL, extract the tar.gz and launch Liji-Next/liji-next. The GitHub Actions workflow lists build dependencies. Each build creates an archive and SHA256SUMS.txt under dist/liji-next/v1.2.0. Test input and reports stay local. Do not commit projects or original images.
+Use a recent stable Rust toolchain and Python 3 on the target platform. Windows x64 packaging requires NSIS 3. On macOS (Apple Silicon or Intel) extract the ZIP and open Liji Next.app. On Linux (x64 or arm64) install Noto Sans CJK, a desktop portal and OpenGL, extract the tar.gz and launch Liji-Next/liji-next. The GitHub Actions workflow lists build dependencies. Each build creates an archive and SHA256SUMS.txt under dist/liji-next/v1.3.0. Test input and reports stay local. Do not commit projects or original images.
 
 ```powershell
 cargo test --manifest-path rust/Cargo.toml --workspace --release --locked

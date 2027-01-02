@@ -59,6 +59,8 @@ pub struct Report {
     pub particles: Vec<Particle>,
 }
 pub struct Analysis {
+    width: usize,
+    spatial: std::sync::OnceLock<crate::spatial::Spatial>,
     pub edges: Vec<u8>,
     pub report: Report,
     pub gray: Vec<u16>,
@@ -500,6 +502,8 @@ pub fn measure(
     };
     let edges = crate::boundary::edges(&labels, f.w, &keep);
     Analysis {
+        width: f.w,
+        spatial: Default::default(),
         edges,
         report,
         labels,
@@ -508,6 +512,18 @@ pub fn measure(
 }
 
 impl Analysis {
+    pub fn spatial(&self) -> &crate::spatial::Spatial {
+        self.spatial.get_or_init(|| {
+            let points: Vec<_> = self
+                .report
+                .particles
+                .iter()
+                .map(|p| (p.mask_index + 1, p.center_xy))
+                .collect();
+            crate::spatial::analyze(self.width, &self.labels, &points, self.report.scale)
+        })
+    }
+
     pub fn overlay(&self, f: &Frame) -> Vec<u8> {
         let mut overlay = f.rgb.clone();
         for (pixel, &e) in overlay.as_chunks_mut::<3>().0.iter_mut().zip(&self.edges) {

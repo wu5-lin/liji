@@ -149,6 +149,7 @@ impl Workspace {
             let name = format!("field-{:03}.csv", i + 1);
             let r = &v.grains.as_ref().unwrap().report;
             r.csv(fs::File::create_new(dir.join(&name))?, v.index)?;
+            v.export_spatial(&dir, &format!("field-{:03}-", i + 1))?;
             let gid = summary
                 .groups
                 .iter()

@@ -1,5 +1,11 @@
 # Liji Next
 
+## Liji Next 1.3.0 · 空间分布、团聚候选与多层测厚 / Spatial analysis and multilayer films
+
+- 颗粒与晶界新增全视野 4 × 4 质心计数、最近邻距离和团聚候选连线。直接接触和允许 1 px 背景间隔的结果分开提供。材料分析新增多层测厚、分层占比及 CSV。所有计算在本机完成。
+- Added full-field centroid maps, exact nearest neighbors, contact graphs and manual multilayer measurements. Spatial data is computed on demand and cached per segmentation. No AI or online processing.
+- Validate segmentation first. Pixel adjacency depends on resolution and splitting. A connected group alone cannot establish physical agglomeration. Layer measurements require a correctly oriented normal and consistent calibration.
+
 ## Liji Next 1.2.0 · 样品统计与分布拟合 / Specimen statistics and distribution fits
 
 在「批量与对比」中填写独立样品编号。同组、同一样品的多个视野使用相同编号。先合并该样品内的颗粒计算均值，再对独立样品等权汇总。可检查各样品的视野归属、SD、SE 和双侧 95% t 置信区间。旧项目的编号默认为空。

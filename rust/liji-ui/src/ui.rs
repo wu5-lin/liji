@@ -18,7 +18,7 @@ use std::path::PathBuf;
 const TEAL: Color32 = Color32::from_rgb(0, 117, 107);
 const INK: Color32 = Color32::from_rgb(23, 48, 66);
 const GOLD: Color32 = Color32::from_rgb(255, 199, 73);
-const TOOLS: [(&str, &str, usize); 11] = [
+const TOOLS: [(&str, &str, usize); 12] = [
     ("矩形", "rect", 2),
     ("多边形", "polygon", 0),
     ("排除框", "exclude", 2),
@@ -30,6 +30,7 @@ const TOOLS: [(&str, &str, usize); 11] = [
     ("手动厚度", "film_manual", 2),
     ("晶界截线", "intercept", 2),
     ("连续扫描", "scan", 3),
+    ("多层测厚", "layers", 0),
 ];
 #[derive(Default)]
 struct Lab {
@@ -68,6 +69,7 @@ struct Lab {
     region: Region,
     result: Option<ResultMap>,
     grain_view: bool,
+    contact_overlay: bool,
     included: bool,
     group: String,
     specimen: String,
@@ -533,6 +535,7 @@ impl Lab {
             }
         });
         if self.grains.is_some() {
+            self.spatial_controls(ui);
             ui.toggle_value(
                 &mut self.table_open,
                 lang(
@@ -918,6 +921,11 @@ impl Lab {
     fn complete(&mut self) {
         if let Err(e) = self.finish() {
             self.note = match (self.tool, e) {
+                (11, _) => lang(
+                    "请按膜厚方向依次取点，至少三个界面",
+                    "Pick at least three interfaces in order",
+                )
+                .into(),
                 (7 | 10, "outside") => t("截线超出图像，请调整起止点").into(),
                 (7 | 10, "short") => t("请延长截线并在膜层两侧保留背景").into(),
                 (10, "scan range") => t("沿膜层方向延长扫描或增加步距，最多 4096 条").into(),
@@ -936,7 +944,7 @@ impl Lab {
                 if let Some(i) = self.records.iter().rposition(|(q, _, _)| {
                     matches!(
                         q.kind.as_str(),
-                        "film_manual" | "film" | "intercept" | "scan"
+                        "film_manual" | "film" | "intercept" | "scan" | "layers"
                     )
                 }) {
                     self.records.remove(i);
@@ -1067,7 +1075,26 @@ impl Lab {
                     trace(p, true, Color32::LIGHT_RED)
                 }
                 for (q, r, _) in &self.records {
-                    if q.kind == "scan" {
+                    if q.kind == "layers" {
+                        for (j, pair) in r.sections.iter().flatten().enumerate() {
+                            trace(
+                                pair,
+                                false,
+                                if j % 2 == 0 {
+                                    GOLD
+                                } else {
+                                    Color32::LIGHT_GREEN
+                                },
+                            );
+                            painter.text(
+                                pos(pair[0]).lerp(pos(pair[1]), 0.5) + Vec2::new(6., 0.),
+                                egui::Align2::LEFT_CENTER,
+                                format!("L{}", j + 1),
+                                egui::FontId::proportional(12.),
+                                Color32::WHITE,
+                            );
+                        }
+                    } else if q.kind == "scan" {
                         let mut prev: Option<[Point; 2]> = None;
                         for pair in &r.sections {
                             if let Some([a, b]) = *pair {
@@ -1098,6 +1125,16 @@ impl Lab {
             }
             trace(&self.pending, false, Color32::WHITE);
             if self.grain_view {
+                if self.contact_overlay {
+                    if let Some(a) = &self.grains {
+                        spatial::links(a, |p, q, gap| {
+                            painter.line_segment(
+                                [pos(p), pos(q)],
+                                Stroke::new(1.5_f32, if gap { Color32::LIGHT_BLUE } else { GOLD }),
+                            );
+                        });
+                    }
+                }
                 if let Some(p) = self
                     .selected_particle
                     .and_then(|k| self.grains.as_ref()?.report.particles.get(k))
@@ -1822,6 +1859,14 @@ impl Lab {
                     } else {
                         7
                     };
+                    if dir.join("spatial.flag").exists() {
+                        self.grain_view = true;
+                        self.materials_open = false;
+                        self.contact_overlay = true;
+                    }
+                    if self.records.iter().any(|(q, ..)| q.kind == "layers") {
+                        self.tool = 11;
+                    }
                     if dir.join("table.flag").exists() {
                         self.table_open = true;
                         self.grain_view = true;
@@ -1968,6 +2013,9 @@ pub fn start(path: Option<PathBuf>) -> eframe::Result<()> {
                     return Ok(Box::new(app));
                 }
                 app.open(dir.join("fixture.png"));
+                if dir.join("full.flag").exists() {
+                    app.active = 0;
+                }
                 if dir.join("second.png").exists() {
                     app.open(dir.join("second.png"));
                 }
@@ -2045,5 +2093,6 @@ mod quality;
 mod quantitative;
 mod review;
 mod session;
+mod spatial;
 mod studio;
 mod worker;

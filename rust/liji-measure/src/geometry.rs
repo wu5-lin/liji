@@ -221,6 +221,51 @@ impl Query {
     }
 
     pub fn read(&self, f: &Frame, scale: Option<f64>) -> Result<Reading> {
+        if self.kind == "layers" {
+            if !(3..=257).contains(&self.points.len())
+                || self.points.iter().any(|&[x, y]| {
+                    !x.is_finite()
+                        || !y.is_finite()
+                        || x < 0.
+                        || y < 0.
+                        || x > f.w as f64
+                        || y > f.h as f64
+                })
+            {
+                return Err("Invalid layer points");
+            }
+            let a = self.points[0];
+            let b = *self.points.last().unwrap();
+            let value = measure("length", &[a, b], scale)?;
+            let axis = sub(b, a);
+            let norm = axis[0] * axis[0] + axis[1] * axis[1];
+            if norm == 0. || !value.is_finite() || value <= 0. {
+                return Err("Invalid layer axis");
+            }
+            let mut previous = 0.;
+            let mut start = a;
+            let mut sections = Vec::new();
+            for &p in &self.points[1..] {
+                let d = sub(p, a);
+                let t = (d[0] * axis[0] + d[1] * axis[1]) / norm;
+                if t <= previous || t > 1. {
+                    return Err("Mark interfaces in order along the normal");
+                }
+                let end = if t == 1. {
+                    b
+                } else {
+                    [a[0] + axis[0] * t, a[1] + axis[1] * t]
+                };
+                sections.push(Some([start, end]));
+                previous = t;
+                start = end;
+            }
+            return Ok(Reading {
+                value,
+                sections,
+                sd: None,
+            });
+        }
         if self.kind == "scan" {
             return self.scan(f, scale);
         }
@@ -277,4 +322,38 @@ impl Query {
             sd: (widths.len() > 1).then(|| deviation(&widths, 1) * s),
         })
     }
+}
+
+#[test]
+fn layer_projection_preserves_total_and_order() {
+    let f = Frame {
+        w: 32,
+        h: 32,
+        gray: vec![0; 1024],
+        rgb: vec![0; 3072],
+        bits: 8,
+    };
+    let mut q = Query {
+        kind: "layers".into(),
+        points: vec![[1., 1.], [5., 4.], [7., 9.], [13., 17.]],
+        count: 1,
+        spacing: 1.,
+    };
+    let r = q.read(&f, Some(0.5)).unwrap();
+    assert_eq!(r.value, 10.);
+    let lengths: Vec<_> = r
+        .sections
+        .iter()
+        .map(|s| {
+            let [a, b] = s.unwrap();
+            distance(a, b) * 0.5
+        })
+        .collect();
+    for (v, expected) in lengths.iter().zip([2.4, 2.6, 5.]) {
+        assert!((v - expected).abs() < 1e-10);
+    }
+    q.points.swap(1, 2);
+    assert!(q.read(&f, None).is_err());
+    q.points[3] = q.points[0];
+    assert!(q.read(&f, None).is_err());
 }

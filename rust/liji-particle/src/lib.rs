@@ -7,3 +7,5 @@ mod split;
 pub mod validation;
 
 pub mod shape;
+
+pub mod spatial;

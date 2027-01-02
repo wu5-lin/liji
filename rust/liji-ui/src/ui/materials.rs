@@ -103,6 +103,7 @@ impl Lab {
                     self.undo()
                 }
             });
+            self.layer_controls(ui);
             if self.tool == 10 {
                 ui.horizontal(|ui| {
                     ui.label(t("步距"));
@@ -368,6 +369,8 @@ impl Lab {
         let unit = if scale.is_some() { "µm" } else { "px" };
         let mut data = vec![];
         let mut profiles = vec![];
+        let mut layers = String::from("record,layer,unit,thickness,total,percent\n");
+        let mut layer_html = String::new();
         let mut sections = String::from("record,section,valid,thickness,unit\n");
         let mut table = String::from("series,index,value,unit,crossings\n");
         let mut series = Vec::new();
@@ -378,11 +381,30 @@ impl Lab {
         for (i, (q, _, _)) in self.records.iter().enumerate() {
             if !matches!(
                 q.kind.as_str(),
-                "film" | "film_manual" | "intercept" | "scan"
+                "film" | "film_manual" | "intercept" | "scan" | "layers"
             ) {
                 continue;
             }
             let r = q.read(f, scale)?;
+            if q.kind == "layers" {
+                let id = i + 1;
+                writeln!(
+                    layer_html,
+                    "<h3>#{id} · Layers / 多层测厚 · {:.4} {unit}</h3>",
+                    r.value
+                )
+                .unwrap();
+                for (j, x) in scan_values(&r, scale.unwrap_or(1.))
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                {
+                    let k = j + 1;
+                    let percent = x / r.value * 100.;
+                    writeln!(layers, "{id},{k},{unit},{x},{},{percent}", r.value).unwrap();
+                    writeln!(layer_html,"<div>L{k} <meter max='100' value='{percent}'></meter> {x:.4} {unit} · {percent:.2}%</div>").unwrap();
+                }
+            }
             if q.kind == "scan" {
                 profiles.push((
                     i + 1,
@@ -516,6 +538,7 @@ impl Lab {
         }
         if self.regions.is_empty()
             && profiles.is_empty()
+            && layer_html.is_empty()
             && self.grains.is_none()
             && figures.is_empty()
             && lines.is_empty()
@@ -529,6 +552,10 @@ impl Lab {
             .ok_or("请选择其他目录")?;
         fs::create_dir(&dir).map_err(|e| e.to_string())?;
         self.quantitative_export(&dir, &profiles)?;
+        self.export_spatial(&dir, "").map_err(|e| e.to_string())?;
+        if !layer_html.is_empty() {
+            fs::write(dir.join("layers.csv"), layers).map_err(|e| e.to_string())?;
+        }
         self.export_masks(&dir)?;
         self.export_checks(&dir)?;
         let en = english();
@@ -538,6 +565,13 @@ impl Lab {
         liji_export::write_local!(html,en,"<p>P{} · {} bit · {}　<a href='summary.csv'>描述统计</a>　<a href='measurements.csv'>原始数值</a>　<a href='reference_checks.csv'>精度复核</a>　<a href='sections.csv'>截线</a>　<a href='materials.json'>复核参数</a></p>","<p>P{} · {} bit · {} · <a href='summary.csv'>Summary</a> · <a href='measurements.csv'>Measurements</a> · <a href='reference_checks.csv'>Reference checks</a> · <a href='sections.csv'>Transects</a> · <a href='materials.json'>Parameters</a></p>",self.index,f.bits,unit).unwrap();
         if self.grains.is_some() {
             html.push_str(local("<p><a href='foreground.png'>入选区域</a>　<a href='contours.png'>全部轮廓</a>　<a href='interfaces.png'>候选接触界</a>　候选边界需人工复核。</p>","<p><a href='foreground.png'>Foreground</a> · <a href='contours.png'>Contours</a> · <a href='interfaces.png'>Contact boundaries</a> · Review candidate boundaries manually.</p>"));
+        }
+        if !layer_html.is_empty() {
+            html.push_str("<a href='layers.csv'>Layers / CSV</a>");
+            html.push_str(&layer_html);
+        }
+        if self.grains.is_some() {
+            html.push_str("<p><a href='spatial.svg'>Spatial map / 空间分布</a> · <a href='spatial.csv'>Neighbors</a> · <a href='contacts.csv'>Contacts</a> · <a href='gaps.csv'>1 px gaps</a> · <a href='spatial.json'>4×4 / JSON</a></p>");
         }
         html.push_str("<p><a href='regions.csv'>ROI / CSV</a> · <a href='regions.json'>ROI / JSON</a> · <a href='pores.csv'>Pores / CSV</a> · <a href='uniformity.csv'>Film CV / CSV</a></p>");
         if self.grains.is_some() {
@@ -662,5 +696,64 @@ impl Lab {
             fs::write(dir.join(name), content).map_err(|e| e.to_string())?;
         }
         Ok(dir)
+    }
+}
+
+impl Lab {
+    fn layer_controls(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            if ui
+                .selectable_label(self.tool == 11, t(TOOLS[11].0))
+                .clicked()
+            {
+                self.pending.clear();
+                self.tool = 11;
+            }
+            if self.tool == 11
+                && ui
+                    .add_enabled(
+                        self.pending.len() >= 3,
+                        egui::Button::new(lang("完成 · Enter", "Finish · Enter")),
+                    )
+                    .clicked()
+            {
+                self.complete();
+            }
+        });
+        if self.tool != 11 {
+            return;
+        }
+        ui.small(lang("沿膜面法线依次点选首界面、内部界面和末界面。按首末点方向投影。","Pick outer, internal and final interfaces along the normal. Projection uses the first and last points."));
+        let (Some(f), Ok(scale)) = (&self.frame, self.calibration()) else {
+            return;
+        };
+        let unit = if scale.is_some() { "µm" } else { "px" };
+        for (i, (q, _, _)) in self
+            .records
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, r)| r.0.kind == "layers")
+        {
+            let Ok(r) = q.read(f, scale) else { continue };
+            ui.strong(bi_format!(
+                "#{} · 总厚度 {:.5} {unit}",
+                "#{} · Total {:.5} {unit}",
+                i + 1,
+                r.value
+            ));
+            for (j, x) in scan_values(&r, scale.unwrap_or(1.))
+                .into_iter()
+                .flatten()
+                .enumerate()
+            {
+                let fraction = x / r.value;
+                ui.add(egui::ProgressBar::new(fraction as f32).text(format!(
+                    "L{}   {x:.5} {unit}   ·   {:.2}%",
+                    j + 1,
+                    100. * fraction
+                )));
+            }
+        }
     }
 }
