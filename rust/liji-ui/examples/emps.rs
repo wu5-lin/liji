@@ -26,12 +26,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .collect();
         let result = spatial::analyze(f.w, &labels, &points, 1.);
         let mut scores = vec![];
-        for dark in [false, true] {
+        let choice = particles::recommend(&f, None);
+        for mode in 0..3 {
             let settings = particles::Settings {
                 min_um: 0.,
                 max_um: 2. * f.w.max(f.h) as f64,
                 drop_border: false,
-                dark,
+                dark: if mode == 2 {
+                    choice.is_some_and(|c| c.dark)
+                } else {
+                    mode == 1
+                },
+                adaptive: mode == 2 && choice.is_some_and(|c| c.adaptive),
+                offset: if mode == 2 {
+                    choice.map_or(0, |c| c.offset)
+                } else {
+                    0
+                },
                 ..Default::default()
             };
             let a = particles::analyze(&f, None, 1., settings)?;
@@ -46,11 +57,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 overlap += usize::from(fg && r != 0);
                 denom += usize::from(fg) + usize::from(r != 0);
             }
+            if mode == 2 && choice.is_none() {
+                scores.push(None);
+                continue;
+            }
             scores.push((denom > 0).then(|| 2. * overlap as f64 / denom as f64));
         }
         println!(
             "{}",
-            serde_json::json!({"id":id,"reference":result,"dice_bright_dark":scores})
+            serde_json::json!({"id":id,"reference":result,"dice_bright_dark":&scores[..2],"auto":scores[2],"choice":choice})
         );
     }
     Ok(())

@@ -58,6 +58,7 @@ pub fn neighbors(points: &[Site], scale: f64) -> Vec<Neighbor> {
 
 #[derive(Serialize)]
 pub struct Spatial {
+    pub rdf: Vec<(f64, f64, usize, f64)>,
     pub neighbors: Vec<Neighbor>,
     pub roots: Vec<usize>,
     pub sizes: Vec<usize>,
@@ -168,6 +169,7 @@ pub fn analyze(width: usize, labels: &[u32], points: &[Site], scale: f64) -> Spa
     let mean_distance = (n > 0).then(|| ds.iter().sum::<f64>() / n as f64);
     let median_distance = (n > 0).then(|| (ds[n / 2] + ds[(n - 1) / 2]) / 2.);
     Spatial {
+        rdf: radial(points, width as f64, h as f64, scale),
         neighbors,
         roots,
         sizes,
@@ -184,6 +186,37 @@ pub fn analyze(width: usize, labels: &[u32], points: &[Site], scale: f64) -> Spa
         near_count,
     }
 }
+/// Rectangular translation correction. Each unordered pair contributes twice.
+fn radial(points: &[Site], w: f64, h: f64, scale: f64) -> Vec<(f64, f64, usize, f64)> {
+    let n = points.len();
+    if !(2..=6000).contains(&n) {
+        return vec![];
+    }
+    let step = w.min(h) / 40.;
+    let mut bins = [(0usize, 0.); 20];
+    for (i, &(_, [x, y])) in points.iter().enumerate() {
+        for &(_, [u, v]) in &points[..i] {
+            let dx = (u - x).abs();
+            let dy = (v - y).abs();
+            let k = ((dx * dx + dy * dy).sqrt() / step) as usize;
+            if let Some((count, sum)) = bins.get_mut(k) {
+                *count += 1;
+                *sum += 2. / ((w - dx) * (h - dy));
+            }
+        }
+    }
+    bins.into_iter()
+        .enumerate()
+        .map(|(i, (count, sum))| {
+            let lo = step * i as f64;
+            let hi = step * (i + 1) as f64;
+            let g = sum * (w * h).powi(2)
+                / ((n * (n - 1)) as f64 * std::f64::consts::PI * (hi * hi - lo * lo));
+            (lo * scale, hi * scale, count, g)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,4 +252,14 @@ mod tests {
         assert_eq!(s.near_groups, 1);
         assert_eq!(s.near_count, 3);
     }
+}
+
+#[test]
+fn radial_pair() {
+    let s = analyze(40, &[0; 1600], &[(1, [10., 10.]), (2, [13., 14.])], 0.5);
+    assert_eq!(s.rdf.len(), 20);
+    let (lo, hi, n, g) = s.rdf[5];
+    assert_eq!((lo, hi, n), (2.5, 3., 1));
+    assert!((g - 1600_f64.powi(2) / (37. * 36. * 11. * std::f64::consts::PI)).abs() < 1e-10);
+    assert!(analyze(1, &[1], &[(1, [0., 0.])], 1.).rdf.is_empty());
 }

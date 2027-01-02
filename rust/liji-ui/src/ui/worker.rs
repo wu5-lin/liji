@@ -101,7 +101,7 @@ impl Workspace {
 }
 
 pub(super) enum Output {
-    Single(Box<Analysis>),
+    Single(Box<Analysis>, bool),
     Pair(Box<[studio::Candidate; 2]>),
 }
 pub(super) struct Interactive {
@@ -125,6 +125,12 @@ impl Lab {
         Ok(())
     }
     pub(super) fn start_analysis(&mut self) -> Result<(), String> {
+        self.run_detection(false)
+    }
+    pub(super) fn start_recommended(&mut self) -> Result<(), String> {
+        self.run_detection(true)
+    }
+    fn run_detection(&mut self, auto: bool) -> Result<(), String> {
         if !self.changes.is_empty() || !self.picks.is_empty() {
             return Err("请先完成或撤销修正".into());
         }
@@ -137,12 +143,23 @@ impl Lab {
             } else {
                 None
             };
-            Ok(Output::Single(Box::new(particles::analyze(
-                &f,
-                b.as_deref(),
-                scale,
-                s,
-            )?)))
+            let s = if auto {
+                let best = particles::recommend(&f, b.as_deref())
+                    .ok_or("Insufficient contrast / 对比度不足")?;
+                Settings {
+                    adaptive: best.adaptive,
+                    dark: best.dark,
+                    offset: best.offset,
+                    ..s
+                }
+            } else {
+                s
+            };
+            let result = particles::analyze(&f, b.as_deref(), scale, s)?;
+            if auto && result.report.particles.is_empty() {
+                return Err("No retained particles / 请复核粒径范围".into());
+            }
+            Ok(Output::Single(Box::new(result), auto))
         })
     }
     pub(super) fn finish_job(&mut self) -> Result<(), String> {
@@ -155,7 +172,27 @@ impl Lab {
             return Ok(());
         }
         match result? {
-            Output::Single(a) => self.install_analysis(*a),
+            Output::Single(a, auto) => {
+                let before = self.grains.as_ref().map(|v| v.report.particles.len());
+                let after = a.report.particles.len();
+                self.settings = a.report.settings;
+                self.install_analysis(*a);
+                if auto {
+                    let method = if self.settings.adaptive {
+                        "Gaussian"
+                    } else {
+                        "Otsu"
+                    };
+                    let polarity = if self.settings.adaptive ^ self.settings.dark {
+                        lang("暗", "dark")
+                    } else {
+                        lang("亮", "bright")
+                    };
+                    let numbers =
+                        before.map_or_else(|| after.to_string(), |n| format!("{n} → {after}"));
+                    self.note=bi_format!("推荐 {method} · {polarity} · {numbers} 个 · 请复核漏分与过分割","{method} · {polarity} · {numbers} · Check missed particles and oversplitting");
+                }
+            }
             Output::Pair(pair) => self.install_pair(*pair),
         }
         Ok(())

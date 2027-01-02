@@ -954,5 +954,97 @@ fn spatial_and_layers_roundtrip() {
     assert!((xs[0] - 12. * scale).abs() < 1e-12 && (xs[1] - 28. * scale).abs() < 1e-12);
     let records = fs::read_to_string(a.join("spatial.csv")).unwrap();
     assert_eq!(records.lines().count(), 2);
+    assert!(a.join("rdf.csv").exists());
     assert!(a.join("contacts.csv").exists() && a.join("spatial.svg").exists());
+}
+
+#[test]
+fn auto_workflow() {
+    let dir = Scratch::new();
+    let mut w = basic(8);
+    let v = &mut w.views[0];
+    v.measure_grains().unwrap();
+    v.start_recommended().unwrap();
+    v.finish_job().unwrap();
+    assert!(v.note.contains("1 → 1"));
+    assert!(v.grains.as_ref().unwrap().report.settings == v.settings);
+    let out = v.save_materials(&dir.0).unwrap();
+    assert!(out.join("rdf.csv").exists());
+    let j: serde_json::Value =
+        serde_json::from_slice(&fs::read(out.join("spatial.json")).unwrap()).unwrap();
+    assert_eq!(j["review"], "limited");
+}
+
+#[test]
+fn stack_export() {
+    let dir = Scratch::new();
+    let gray: Vec<u16> = (0..9600)
+        .map(|i| match i / 120 {
+            10..=24 => 90,
+            25..=54 => 190,
+            _ => 0,
+        })
+        .collect();
+    let rgb = gray.iter().flat_map(|&v| [v as u8; 3]).collect();
+    let frame = Frame {
+        w: 120,
+        h: 80,
+        bits: 8,
+        gray,
+        rgb,
+    };
+    let mut v = Lab::view("layers.png".into(), frame, [0, 80, 0, 120], 0, true);
+    v.scale = "0.5".into();
+    v.tool = 12;
+    v.spacing = 5;
+    v.pending = vec![[10., 3.], [10., 75.], [60., 3.]];
+    v.finish().unwrap();
+    let w = Workspace {
+        views: vec![v],
+        ..Default::default()
+    };
+    let p = dir.0.join("stack.lijn");
+    w.save_project(&p).unwrap();
+    let mut ws = Workspace::default();
+    ws.recover(&p).unwrap();
+    let out = ws.views[0].save_materials(&dir.0).unwrap();
+    let csv = fs::read_to_string(out.join("stack.csv")).unwrap();
+    assert_eq!(csv.lines().count(), 23);
+    for (i, row) in csv.lines().skip(1).enumerate() {
+        assert_eq!(
+            row.split(',').nth(4).unwrap().parse::<f64>().unwrap(),
+            [7.5, 15.][i % 2]
+        );
+    }
+}
+
+#[test]
+#[ignore]
+fn real_auto() {
+    let mut w = Workspace {
+        views: vec![Lab::empty()],
+        common: std::env::var("LAB_TEST_UM").unwrap(),
+        ..Default::default()
+    };
+    w.open(std::env::var_os("LAB_TEST_IMAGE").unwrap().into());
+    w.assign_length().unwrap();
+    let mut fields = 0;
+    for v in w.views.iter_mut().filter(|v| v.included) {
+        v.start_recommended().unwrap();
+        v.finish_job().unwrap();
+        let a = v.grains.as_ref().unwrap();
+        assert!(a.spatial().rdf.iter().all(|b| b.3.is_finite()));
+        eprintln!(
+            "Verified auto {} {} {} {}",
+            a.report.particles.len(),
+            v.settings.adaptive,
+            v.settings.dark,
+            v.settings.offset
+        );
+        let labels = a.labels.clone();
+        v.measure_grains().unwrap();
+        assert!(v.grains.as_ref().unwrap().labels == labels);
+        fields += 1;
+    }
+    assert_eq!(fields, 4);
 }

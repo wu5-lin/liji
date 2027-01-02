@@ -79,7 +79,7 @@ pub fn report(
     }
     for i in 1..=fields.len() {
         let prefix = format!("field-{i:03}-");
-        html.push_str(&format!("<p>#{i} · <a href='{prefix}spatial.svg'>Spatial map / 空间分布</a> · <a href='{prefix}spatial.csv'>Neighbors</a> · <a href='{prefix}contacts.csv'>Contacts</a> · <a href='{prefix}gaps.csv'>1 px gaps</a> · <a href='{prefix}spatial.json'>4×4 / JSON</a></p>"));
+        html.push_str(&format!("<p>#{i} · <a href='{prefix}spatial.svg'>Spatial map / 空间分布</a> · <a href='{prefix}spatial.csv'>Neighbors</a> · <a href='{prefix}contacts.csv'>Contacts</a> · <a href='{prefix}gaps.csv'>1 px gaps</a> · <a href='{prefix}spatial.json'>Grades / JSON</a> · <a href='{prefix}rdf.csv'>g(r) / CSV</a></p>"));
     }
     html.push_str(&crate::research::export(dir, studies, en)?);
     html.push_str(local("<p><a href=\"fields.json\">完整分析参数</a> · <a href=\"summary.csv\">汇总数据</a></p></html>","<p><a href=\"fields.json\">Analysis parameters</a> · <a href=\"summary.csv\">Summary</a></p></html>"));

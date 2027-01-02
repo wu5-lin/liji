@@ -1,3 +1,16 @@
+pub use stack::layer_count;
+mod stack;
+fn sample(f: &Frame, [x, y]: Point) -> f64 {
+    let x = x - 0.5;
+    let y = y - 0.5;
+    let j = y as usize;
+    let k = x as usize;
+    let r = (k + 1).min(f.w - 1);
+    let fx = x - k as f64;
+    let fy = y - j as f64;
+    let row = |t: usize| (1. - fx) * f.gray[t * f.w + k] as f64 + fx * f.gray[t * f.w + r] as f64;
+    (1. - fy) * row(j) + fy * row((j + 1).min(f.h - 1))
+}
 use crate::roi::Frame;
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
@@ -129,16 +142,7 @@ fn section(f: &Frame, a: Point, b: Point, polarity: f64) -> Result<([Point; 2], 
             } else {
                 [a[0] + i as f64 * (dx / nf), a[1] + i as f64 * (dy / nf)]
             };
-            let x = x - 0.5;
-            let y = y - 0.5;
-            let j = y as usize;
-            let k = x as usize;
-            let r = (k + 1).min(f.w - 1);
-            let fx = x - k as f64;
-            let fy = y - j as f64;
-            let row =
-                |t: usize| (1. - fx) * f.gray[t * f.w + k] as f64 + fx * f.gray[t * f.w + r] as f64;
-            (1. - fy) * row(j) + fy * row((j + 1).min(f.h - 1))
+            sample(f, [x, y])
         })
         .collect();
     let m = (2. * nf / len) as usize + 1;
@@ -221,6 +225,9 @@ impl Query {
     }
 
     pub fn read(&self, f: &Frame, scale: Option<f64>) -> Result<Reading> {
+        if self.kind == "stack" {
+            return stack::read(self, f, scale);
+        }
         if self.kind == "layers" {
             if !(3..=257).contains(&self.points.len())
                 || self.points.iter().any(|&[x, y]| {
@@ -356,4 +363,31 @@ fn layer_projection_preserves_total_and_order() {
     assert!(q.read(&f, None).is_err());
     q.points[3] = q.points[0];
     assert!(q.read(&f, None).is_err());
+}
+
+#[test]
+fn automatic_stack() {
+    for bits in [8, 16] {
+        let mut f=Frame{w:100,h:100,gray:(0..10000).map(|i|match i/100{20..=34=>80,35..=59=>190,60..=79=>100,_=>20}*if bits==8{1}else{257}).collect(),rgb:vec![],bits};
+        let q = Query {
+            kind: "stack".into(),
+            points: vec![[15., 5.], [15., 95.], [75., 5.]],
+            count: 0,
+            spacing: 10.,
+        };
+        let r = q.read(&f, Some(0.5)).unwrap();
+        assert_eq!(r.sections.len(), 21);
+        assert!((r.value - 30.).abs() < 1e-9);
+        for (j, s) in r.sections.iter().enumerate() {
+            let [a, b] = s.unwrap();
+            assert!((distance(a, b) - [15., 25., 20.][j % 3]).abs() < 1e-9);
+        }
+        for row in f.gray.chunks_mut(100) {
+            row[34..36].fill(0);
+        }
+        let r = q.read(&f, None).unwrap();
+        assert_eq!(r.sections.iter().filter(|s| s.is_none()).count(), 3);
+        f.gray.fill(10);
+        assert!(q.read(&f, None).is_err());
+    }
 }

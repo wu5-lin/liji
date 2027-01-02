@@ -227,6 +227,95 @@ fn bounds(q: &[usize], w: usize) -> [usize; 4] {
     }
     b
 }
+/// Rank actual candidate masks on a bounded preview. No labels or physical sizes are inferred.
+pub fn recommend(f: &Frame, excluded: Option<&[u8]>) -> Option<Settings> {
+    if f.w < 8
+        || f.h < 8
+        || !matches!(f.bits, 8 | 16)
+        || excluded.is_some_and(|m| m.len() != f.gray.len())
+    {
+        return None;
+    }
+    let step = f.w.max(f.h).div_ceil(320);
+    let w = f.w.div_ceil(step);
+    let h = f.h.div_ceil(step);
+    if w < 8 || h < 8 {
+        return None;
+    }
+    let mut image = Vec::with_capacity(w * h);
+    let mut valid = Vec::with_capacity(w * h);
+    let (mut sum, mut sq, mut n) = (0., 0., 0.);
+    for y in (0..f.h).step_by(step) {
+        for x in (0..f.w).step_by(step) {
+            let i = y * f.w + x;
+            let ok = excluded.is_none_or(|m| m[i] == 0);
+            valid.push(ok);
+            image.push(f.gray[i]);
+            if ok {
+                let v = f.gray[i] as f64;
+                sum += v;
+                sq += v * v;
+                n += 1.;
+            }
+        }
+    }
+    if n < 32. || sq * n <= sum * sum {
+        return None;
+    }
+    let mean = sum / n;
+    for (i, v) in image.iter_mut().enumerate() {
+        if !valid[i] {
+            *v = mean.round() as u16;
+        }
+    }
+    let mut best = None;
+    let mut high = f64::NEG_INFINITY;
+    let shift = ((sq / n - mean * mean).sqrt() * 0.18)
+        .round()
+        .clamp(1., 255.) as i32;
+    for dark in [true, false] {
+        for (adaptive, offset) in [(false, 0), (false, -shift), (false, shift), (true, 0)] {
+            if adaptive && f.bits != 8 {
+                continue;
+            }
+            let s = Settings {
+                dark,
+                adaptive,
+                offset,
+                ..Default::default()
+            };
+            let Ok((mask, _)) = binary(&image, w, s, f.bits) else {
+                continue;
+            };
+            let (mut k, mut intensity, mut rim, mut outside) = (0., 0., 0., 0_f64);
+            for (i, &v) in mask.iter().enumerate() {
+                if !valid[i] {
+                    continue;
+                }
+                let fg = v as f64;
+                k += fg;
+                intensity += fg * image[i] as f64;
+                let x = i % w;
+                let y = i / w;
+                if x < w / 16 + 1 || x >= w - w / 16 - 1 || y < h / 16 + 1 || y >= h - h / 16 - 1 {
+                    rim += fg;
+                    outside += 1.;
+                }
+            }
+            if k < 4. || k >= n - 3. {
+                continue;
+            }
+            let separation = (intensity - k * mean).powi(2) * n / (k * (n - k) * (sq - sum * mean));
+            let score = separation - 0.45 * rim / outside.max(1_f64) - 0.15 * k / n;
+            if score > high {
+                best = Some(s);
+                high = score;
+            }
+        }
+    }
+    best
+}
+
 #[cfg(test)]
 fn segment(mask: Vec<u8>, w: usize, split: bool) -> (Vec<u32>, usize) {
     segment_impl(mask, w, split, None)

@@ -18,7 +18,7 @@ use std::path::PathBuf;
 const TEAL: Color32 = Color32::from_rgb(0, 117, 107);
 const INK: Color32 = Color32::from_rgb(23, 48, 66);
 const GOLD: Color32 = Color32::from_rgb(255, 199, 73);
-const TOOLS: [(&str, &str, usize); 12] = [
+const TOOLS: [(&str, &str, usize); 13] = [
     ("矩形", "rect", 2),
     ("多边形", "polygon", 0),
     ("排除框", "exclude", 2),
@@ -31,6 +31,7 @@ const TOOLS: [(&str, &str, usize); 12] = [
     ("晶界截线", "intercept", 2),
     ("连续扫描", "scan", 3),
     ("多层测厚", "layers", 0),
+    ("自动多层", "stack", 3),
 ];
 #[derive(Default)]
 struct Lab {
@@ -510,6 +511,10 @@ impl Lab {
                     ui.colored_label(accent(), t("青色 · 外缘"));
                 });
             }
+let tip=lang("比较全局偏移和局部高斯，保留粒径及拆分设置","Compare global offsets and local Gaussian masks. Keep size and splitting settings.");
+if ui.button(lang("自动推荐并识别","Recommend & detect")).on_hover_text(tip).clicked(){
+ if let Err(e)=self.start_recommended(){self.note=e;}
+}
             if before != (self.settings, self.grain_mask) {
                 self.changes.clear();
                 self.picks.clear();
@@ -921,7 +926,7 @@ impl Lab {
     fn complete(&mut self) {
         if let Err(e) = self.finish() {
             self.note = match (self.tool, e) {
-                (11, _) => lang(
+                (12,_)=>lang("请跨过至少两层，起止留背景并检查步距与界面清晰度","Cross two or more layers with background at both ends. Check spacing and edges.").into(),(11, _) => lang(
                     "请按膜厚方向依次取点，至少三个界面",
                     "Pick at least three interfaces in order",
                 )
@@ -944,7 +949,7 @@ impl Lab {
                 if let Some(i) = self.records.iter().rposition(|(q, _, _)| {
                     matches!(
                         q.kind.as_str(),
-                        "film_manual" | "film" | "intercept" | "scan" | "layers"
+                        "film_manual" | "film" | "intercept" | "scan" | "layers" | "stack"
                     )
                 }) {
                     self.records.remove(i);
@@ -1075,7 +1080,25 @@ impl Lab {
                     trace(p, true, Color32::LIGHT_RED)
                 }
                 for (q, r, _) in &self.records {
-                    if q.kind == "layers" {
+                    if q.kind == "stack" {
+                        let layers = crate::geometry::layer_count(r).max(1);
+                        let step = (r.sections.len() / layers).div_ceil(100).max(1);
+                        for row in r.sections.chunks(layers).step_by(step) {
+                            for (j, pair) in row.iter().flatten().enumerate() {
+                                painter.line_segment(
+                                    [pos(pair[0]), pos(pair[1])],
+                                    Stroke::new(
+                                        1.5_f32,
+                                        if j % 2 == 0 {
+                                            GOLD
+                                        } else {
+                                            Color32::LIGHT_GREEN
+                                        },
+                                    ),
+                                );
+                            }
+                        }
+                    } else if q.kind == "layers" {
                         for (j, pair) in r.sections.iter().flatten().enumerate() {
                             trace(
                                 pair,
@@ -1825,6 +1848,10 @@ impl Lab {
                             self.settings.geodesic = true;
                         }
                         self.measure_grains().unwrap();
+                        if dir.join("recommend.flag").exists() {
+                            self.start_recommended().unwrap();
+                            self.finish_job().unwrap();
+                        }
                         if dir.join("reference.png").exists() {
                             self.validate_png(&dir.join("reference.png")).unwrap();
                         }
@@ -1839,6 +1866,9 @@ impl Lab {
                 }
                 if let Ok(raw) = std::fs::read(dir.join("scan.json")) {
                     let q: Query = serde_json::from_slice(&raw).unwrap();
+                    if q.kind == "stack" {
+                        self.spacing = q.spacing as usize;
+                    }
                     let factor = self.calibration().unwrap();
                     let r = q.read(self.frame.as_ref().unwrap(), factor).unwrap();
                     self.records.push((q, r, factor));
@@ -1866,6 +1896,9 @@ impl Lab {
                     }
                     if self.records.iter().any(|(q, ..)| q.kind == "layers") {
                         self.tool = 11;
+                    }
+                    if self.records.iter().any(|(q, ..)| q.kind == "stack") {
+                        self.tool = 12;
                     }
                     if dir.join("table.flag").exists() {
                         self.table_open = true;

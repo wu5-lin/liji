@@ -1,6 +1,32 @@
-# Liji Next v1.3.0
+# Liji Next v1.4.0
 
 An offline Windows, macOS and Linux application for calibrated microscopy, particle analysis, reversible edits and multi-field comparison. The new Cargo workspace is independent of the Python desktop app and the earlier Rust Lab experiments. The installer uses a separate application directory. Windows builds are unsigned. macOS bundles have a local ad hoc signature and are not notarized.
+
+## Liji Next 1.4.0 · 自适应分析与多层扫描 / Segmentation recommendations and stack profiles
+
+- 新增后台自动推荐、连续多层测厚、团聚候选分级、径向分布图及测量可信度检查。保留原有识别按钮和手动测厚。全程离线，无 AI。
+- Compare global offsets, polarities and local Gaussian masks, then measure at original resolution. View direct and gap-inclusive grades, reliability flags and translation-corrected g(r). Scan layered films with three clicks and export missing sections explicitly.
+- [EMPS](https://github.com/by256/emps/tree/dd8f86d714894fd08f3db80041893982ce058dd6) mean foreground Dice was 0.6880 with recommendations vs 0.5643 fixed dark (99 images). On [NanoAnalyzer](https://github.com/ExtraUnity/NanoAnalyzer/tree/a7ce5c2fdd4abaeaa1fb4e1ec6ca3fb4d6ed7360), it was 0.5346 vs 0.5440 (20 images). Review masks and counts before quantitative use.
+
+### 使用与判读 / Interpretation
+
+1. 在颗粒与晶界中核对标尺和粒径范围，点击 **自动推荐并识别**。结果栏显示所选模式及颗粒数变化。复核漏分、过分割和暗亮方向，尤其是密集颗粒或纹理背景。原有识别按钮仍使用当前参数。保存项目或模板可复用所选参数。
+2. 在材料分析中选择 **自动多层**。前两点沿法线跨过所有膜层，两端保留背景，第三点沿膜面指定扫描范围。首条截线需检测到 2–64 层，层厚至少 3 px。查看有效截线数及各层平均厚度，在材料报告中查阅 `stack.csv`。未标定时按像素输出。遇到模糊界面、截线倾斜或层数变化，请分段或改用手动测厚。旧版无法识别新测量记录，请另存项目。
+3. 颗粒空间面板展开 **径向分布函数** 可悬停查看每个距离区间的点对数。材料或批量报告含 `rdf.csv`、`spatial.json`。分级仅用于筛查，不能确认物理团聚。可信度提示不等于准确率或置信区间。
+
+**Recommend & detect** ranks masks by normalized between-class variance with penalties for foreground on the preview rim and total foreground coverage. It compares both polarities at Otsu and two offsets, plus local Gaussian on 8-bit images. The offset magnitude is 18% of the preview gray-level SD, rounded and bounded to 1–255 raw levels. The preview samples at most 320 pixels per axis. Size filters and splitting settings remain unchanged. Compare the resulting contours with the source, especially for dense fields.
+
+**Auto stack** samples the normal at half-pixel spacing or finer by bilinear interpolation. Same-sign gradient runs above a relative and noise threshold give weighted interface positions. Each subsequent profile must match the initial edge count and polarity sequence within 20% of the line length. Invalid rows stay blank. The mean and sample SD of total thickness use valid transects only. At least two are required. The profile overlay shows up to 100 transects. Verify the first line and the actual surface normal. Recurring texture can mimic interfaces.
+
+**Grouping and review** use retained particle counts. For both direct and inclusive graphs, A means <25% of particles belong to groups, B means 25% to below 60%, and C means ≥60%. These are heuristic cutoffs. Review flags mark fewer than 30 observations as limited. Otherwise a ≥10% share of tiny (<5 px²) particles or border particles, or a ≥20 percentage point change with gap inclusion, triggers review. Passing these checks cannot validate calibration or segmentation.
+
+**Radial distribution** uses 20 half-open annuli from zero to half the short side for 2–6,000 centroids. Each unordered pair contributes twice the reciprocal of the overlap of the rectangle with its translated copy. Normalize by N(N−1) times annulus area divided by field area squared. The reference g=1 assumes uniform independent positions. Annotation exclusions, filtering and irregular observation windows can bias results. Outside this size range the CSV contains headers only.
+
+### 验证 / Validation
+
+Use the EMPS commands below. Each JSON line also includes `auto` and the preview choice. The external check used all 20 pairs from NanoAnalyzer images.zip. Sort image names, assign zero-padded 10-digit hexadecimal IDs starting at zero, convert palette and RGBA images to RGB and write binary masks as 16-bit PNG (0/1). Use the EMPS directory layout and run the same Rust example. Evaluate foreground Dice only for these binary masks. Physical size limits were disabled, borders included and no physical scale inferred. Both benchmarks used unweighted image averages. No masks were used in selection. The public data stays outside the release.
+
+Known three-layer 8-bit and 16-bit fixtures measured 60, 120 and 100 px at 57 positions each. Real film accuracy still needs independent reference measurements.
 
 ## Liji Next 1.3.0 · 空间分布、团聚候选与多层测厚 / Spatial analysis and multilayer films
 
@@ -168,7 +194,7 @@ Use the Materials panel for number-weighted grain equivalent diameters after seg
 
 ## Build and verify
 
-Use a recent stable Rust toolchain and Python 3 on the target platform. Windows x64 packaging requires NSIS 3. On macOS (Apple Silicon or Intel) extract the ZIP and open Liji Next.app. On Linux (x64 or arm64) install Noto Sans CJK, a desktop portal and OpenGL, extract the tar.gz and launch Liji-Next/liji-next. The GitHub Actions workflow lists build dependencies. Each build creates an archive and SHA256SUMS.txt under dist/liji-next/v1.3.0. Test input and reports stay local. Do not commit projects or original images.
+Use a recent stable Rust toolchain and Python 3 on the target platform. Windows x64 packaging requires NSIS 3. On macOS (Apple Silicon or Intel) extract the ZIP and open Liji Next.app. On Linux (x64 or arm64) install Noto Sans CJK, a desktop portal and OpenGL, extract the tar.gz and launch Liji-Next/liji-next. The GitHub Actions workflow lists build dependencies. Each build creates an archive and SHA256SUMS.txt under dist/liji-next/v1.4.0. Test input and reports stay local. Do not commit projects or original images.
 
 ```powershell
 cargo test --manifest-path rust/Cargo.toml --workspace --release --locked

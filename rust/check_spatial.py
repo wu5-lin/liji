@@ -38,6 +38,23 @@ def reference(labels, ids):
             extra, np.bincount(near)[near])
 
 
+def radial(xy, shape, scale):
+    h, w = shape
+    if not 2 <= len(xy) <= 6000:
+        return np.empty((0, 4))
+    from scipy.spatial.distance import pdist
+    dx, dy = (pdist(col[:, None]) for col in xy.T)
+    dist = pdist(xy)
+    step = min(h, w) / 40
+    edges = np.arange(21) * step
+    keep = dist < edges[-1]
+    count = np.histogram(dist[keep], edges)[0]
+    weights = 2 / ((w - dx) * (h - dy))
+    mass = np.histogram(dist[keep], edges, weights=weights[keep])[0]
+    g = mass * (w * h)**2 / (len(xy) * (len(xy) - 1) * np.pi * np.diff(edges**2))
+    return np.column_stack((edges[:-1] * scale, edges[1:] * scale, count, g))
+
+
 def emps(folder):
     entries = [json.loads(line) for line in (folder / "output.jsonl").read_text("utf-8-sig").splitlines()]
     assert [e["id"] for e in entries] == (folder / "test.csv").read_text().splitlines()
@@ -53,6 +70,7 @@ def emps(folder):
         xy, d, sizes, edges, gaps, near = reference(labels, ids)
         np.testing.assert_array_equal(s["near_sizes"], near)
         np.testing.assert_array_equal(np.asarray(s["gaps"]).reshape(-1, 2), gaps)
+        np.testing.assert_allclose(np.asarray(s["rdf"]).reshape(-1, 4), radial(xy, labels.shape, 1), atol=1e-9)
         hist = np.histogram2d(xy[:, 1] + .5, xy[:, 0] + .5, bins=4,
                               range=[(0, labels.shape[0]), (0, labels.shape[1])])[0]
         np.testing.assert_array_equal(s["grid"], hist.ravel())
@@ -79,9 +97,12 @@ def comparison(folder):
         ids = data["keep_ids"]
         if not len(ids):
             continue
-        _, d, sizes, links, gaps, near = reference(data["labels"], ids)
+        xy, d, sizes, links, gaps, near = reference(data["labels"], ids)
         with file.with_suffix(".csv").open() as f:
             scale = float(next(csv.DictReader(f))["um_per_px"])
+        with file.with_name(file.stem + "-rdf.csv").open() as f:
+            rdf = np.array([list(map(float, r)) for r in list(csv.reader(f))[1:]]).reshape(-1, 4)
+        np.testing.assert_allclose(rdf, radial(xy, data["labels"].shape, scale), atol=1e-9)
         with file.with_name(file.stem + "-spatial.csv").open() as f:
             rows = list(csv.DictReader(f))
         np.testing.assert_array_equal([int(r["mask_index"]) + 1 for r in rows], ids)

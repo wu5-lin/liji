@@ -104,7 +104,7 @@ impl Lab {
                 }
             });
             self.layer_controls(ui);
-            if self.tool == 10 {
+            if self.tool == 10 || self.tool == 12 {
                 ui.horizontal(|ui| {
                     ui.label(t("步距"));
                     ui.add(
@@ -113,7 +113,44 @@ impl Lab {
                             .suffix(" px"),
                     );
                 });
-                ui.small(t("前两点垂直跨过单层薄膜，第三点沿膜面指定扫描终点。"));
+                if self.tool == 10 {
+                    ui.small(t("前两点垂直跨过单层薄膜，第三点沿膜面指定扫描终点。"));
+                } else {
+                    ui.small(lang("两点沿法线跨过所有膜层，两端留背景。第三点沿膜面指定范围。至少两层，每层 ≥3 px。","Cross all layers along the normal with background at both ends. Third click sets travel. At least two layers, each ≥3 px."));
+                    if let Ok(scale) = self.calibration() {
+                        let unit = if scale.is_some() { "µm" } else { "px" };
+                        for (i, (_, r, _)) in self
+                            .records
+                            .iter()
+                            .enumerate()
+                            .rev()
+                            .filter(|(_, v)| v.0.kind == "stack")
+                        {
+                            let (valid, total, means) = stack_summary(r, scale.unwrap_or(1.));
+                            let sum = means.iter().sum::<f64>();
+                            ui.strong(bi_format!(
+                                "#{} · 有效 {valid}/{total} · 均值 {sum:.4} {unit}",
+                                "#{} · Valid {valid}/{total} · Mean {sum:.4} {unit}",
+                                i + 1
+                            ));
+                            if valid < total {
+                                ui.colored_label(
+                                    warn(),
+                                    lang(
+                                        "存在缺测，请复核界面",
+                                        "Missing profiles. Review interfaces.",
+                                    ),
+                                );
+                            }
+                            for (j, x) in means.iter().enumerate() {
+                                ui.add(
+                                    egui::ProgressBar::new((x / sum) as f32)
+                                        .text(format!("L{}  {x:.4} {unit}", j + 1)),
+                                );
+                            }
+                        }
+                    }
+                }
             } else if self.tool == 7 {
                 self.profile_controls(ui);
                 ui.small(t("垂直跨过单层亮带或暗带，起止点均留背景。"));
@@ -371,6 +408,8 @@ impl Lab {
         let mut profiles = vec![];
         let mut layers = String::from("record,layer,unit,thickness,total,percent\n");
         let mut layer_html = String::new();
+        let mut stack = String::from("record,position,layer,unit,thickness,travel,valid\n");
+        let mut has_stack = false;
         let mut sections = String::from("record,section,valid,thickness,unit\n");
         let mut table = String::from("series,index,value,unit,crossings\n");
         let mut series = Vec::new();
@@ -381,11 +420,34 @@ impl Lab {
         for (i, (q, _, _)) in self.records.iter().enumerate() {
             if !matches!(
                 q.kind.as_str(),
-                "film" | "film_manual" | "intercept" | "scan" | "layers"
+                "film" | "film_manual" | "intercept" | "scan" | "layers" | "stack"
             ) {
                 continue;
             }
             let r = q.read(f, scale)?;
+            if q.kind == "stack" {
+                has_stack = true;
+                let factor = scale.unwrap_or(1.);
+                let (valid, total, means) = stack_summary(&r, factor);
+                let id = i + 1;
+                writeln!(layer_html,"<h3>#{id} · Stack / 自动多层 · {:.5} {unit} · {valid}/{total}</h3><p>SD {:.5} {unit}</p>",r.value,r.sd.unwrap_or_default()).unwrap();
+                for (k, x) in means.iter().enumerate() {
+                    writeln!(layer_html, "<div>L{} · {x:.5} {unit}</div>", k + 1).unwrap();
+                }
+                for (j, x) in scan_values(&r, factor).into_iter().enumerate() {
+                    let pos = j / means.len();
+                    let layer = j % means.len() + 1;
+                    writeln!(
+                        stack,
+                        "{id},{},{layer},{unit},{},{},{}",
+                        pos + 1,
+                        x.map(|v| v.to_string()).unwrap_or_default(),
+                        pos as f64 * q.spacing * factor,
+                        x.is_some()
+                    )
+                    .unwrap();
+                }
+            }
             if q.kind == "layers" {
                 let id = i + 1;
                 writeln!(
@@ -553,7 +615,12 @@ impl Lab {
         fs::create_dir(&dir).map_err(|e| e.to_string())?;
         self.quantitative_export(&dir, &profiles)?;
         self.export_spatial(&dir, "").map_err(|e| e.to_string())?;
-        if !layer_html.is_empty() {
+        if has_stack {
+            fs::write(dir.join("stack.csv"), stack).map_err(|e| e.to_string())?;
+            layer_html.push_str("<a href='stack.csv'>Stack / CSV</a>");
+        }
+        let manual = layers.lines().nth(1).is_some();
+        if manual {
             fs::write(dir.join("layers.csv"), layers).map_err(|e| e.to_string())?;
         }
         self.export_masks(&dir)?;
@@ -567,11 +634,13 @@ impl Lab {
             html.push_str(local("<p><a href='foreground.png'>入选区域</a>　<a href='contours.png'>全部轮廓</a>　<a href='interfaces.png'>候选接触界</a>　候选边界需人工复核。</p>","<p><a href='foreground.png'>Foreground</a> · <a href='contours.png'>Contours</a> · <a href='interfaces.png'>Contact boundaries</a> · Review candidate boundaries manually.</p>"));
         }
         if !layer_html.is_empty() {
-            html.push_str("<a href='layers.csv'>Layers / CSV</a>");
+            if manual {
+                html.push_str("<a href='layers.csv'>Layers / CSV</a>");
+            }
             html.push_str(&layer_html);
         }
         if self.grains.is_some() {
-            html.push_str("<p><a href='spatial.svg'>Spatial map / 空间分布</a> · <a href='spatial.csv'>Neighbors</a> · <a href='contacts.csv'>Contacts</a> · <a href='gaps.csv'>1 px gaps</a> · <a href='spatial.json'>4×4 / JSON</a></p>");
+            html.push_str("<p><a href='spatial.svg'>Spatial map / 空间分布</a> · <a href='spatial.csv'>Neighbors</a> · <a href='contacts.csv'>Contacts</a> · <a href='gaps.csv'>1 px gaps</a> · <a href='spatial.json'>Grades / JSON</a> · <a href='rdf.csv'>g(r) / CSV</a></p>");
         }
         html.push_str("<p><a href='regions.csv'>ROI / CSV</a> · <a href='regions.json'>ROI / JSON</a> · <a href='pores.csv'>Pores / CSV</a> · <a href='uniformity.csv'>Film CV / CSV</a></p>");
         if self.grains.is_some() {
@@ -709,6 +778,13 @@ impl Lab {
                 self.pending.clear();
                 self.tool = 11;
             }
+            if ui
+                .selectable_label(self.tool == 12, t(TOOLS[12].0))
+                .clicked()
+            {
+                self.pending.clear();
+                self.tool = 12;
+            }
             if self.tool == 11
                 && ui
                     .add_enabled(
@@ -756,4 +832,23 @@ impl Lab {
             }
         }
     }
+}
+
+fn stack_summary(r: &Reading, factor: f64) -> (usize, usize, Vec<f64>) {
+    let layers = crate::geometry::layer_count(r).max(1);
+    let mut sums = vec![0.; layers];
+    let mut valid = 0;
+    for row in r.sections.chunks_exact(layers) {
+        if row.iter().any(Option::is_none) {
+            continue;
+        }
+        valid += 1;
+        for (sum, [a, b]) in sums.iter_mut().zip(row.iter().flatten()) {
+            *sum += (a[0] - b[0]).hypot(a[1] - b[1]) * factor;
+        }
+    }
+    for x in &mut sums {
+        *x /= valid as f64;
+    }
+    (valid, r.sections.len() / layers, sums)
 }

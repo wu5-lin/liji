@@ -1,5 +1,11 @@
 # Liji Next
 
+## Liji Next 1.4.0 · 自适应分析与多层扫描 / Segmentation recommendations and stack profiles
+
+- 新增后台自动推荐、连续多层测厚、团聚候选分级、径向分布图及测量可信度检查。保留原有识别按钮和手动测厚。全程离线，无 AI。
+- Compare global offsets, polarities and local Gaussian masks, then measure at original resolution. View direct and gap-inclusive grades, reliability flags and translation-corrected g(r). Scan layered films with three clicks and export missing sections explicitly.
+- [EMPS](https://github.com/by256/emps/tree/dd8f86d714894fd08f3db80041893982ce058dd6) mean foreground Dice was 0.6880 with recommendations vs 0.5643 fixed dark (99 images). On [NanoAnalyzer](https://github.com/ExtraUnity/NanoAnalyzer/tree/a7ce5c2fdd4abaeaa1fb4e1ec6ca3fb4d6ed7360), it was 0.5346 vs 0.5440 (20 images). Review masks and counts before quantitative use.
+
 ## Liji Next 1.3.0 · 空间分布、团聚候选与多层测厚 / Spatial analysis and multilayer films
 
 - 颗粒与晶界新增全视野 4 × 4 质心计数、最近邻距离和团聚候选连线。直接接触和允许 1 px 背景间隔的结果分开提供。材料分析新增多层测厚、分层占比及 CSV。所有计算在本机完成。
