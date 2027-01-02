@@ -1048,3 +1048,69 @@ fn real_auto() {
     }
     assert_eq!(fields, 4);
 }
+
+#[test]
+fn guarded_detection_roundtrip() {
+    let d = Scratch::new();
+    let mut w = basic(8);
+    let v = &mut w.views[0];
+    v.settings.background = 28;
+    v.settings.conservative = true;
+    v.settings.geodesic = true;
+    v.start_recommended().unwrap();
+    v.finish_job().unwrap();
+    assert_eq!(v.settings.background, 28);
+    assert!(!v.settings.adaptive);
+    let path = d.0.join("guard.lijit");
+    store::write_template(&path, v.settings).unwrap();
+    assert!(store::read_template(&path).unwrap() == v.settings);
+    let p = d.0.join("guard.lijn");
+    w.save_project(&p).unwrap();
+    let mut n = Workspace::default();
+    n.recover(&p).unwrap();
+    assert!(w.views[0].settings == n.views[0].settings);
+    assert!(
+        w.views[0].grains.as_ref().unwrap().labels == n.views[0].grains.as_ref().unwrap().labels
+    );
+}
+
+#[test]
+#[ignore]
+fn real_guarded() {
+    let mut w = Workspace {
+        views: vec![Lab::empty()],
+        common: std::env::var("LAB_TEST_UM").unwrap(),
+        ..Default::default()
+    };
+    w.open(std::env::var_os("LAB_TEST_IMAGE").unwrap().into());
+    w.assign_length().unwrap();
+    for v in w.views.iter_mut().filter(|v| v.included) {
+        v.settings.geodesic = true;
+        v.start_recommended().unwrap();
+        v.finish_job().unwrap();
+        let a = v.grains.as_ref().unwrap();
+        let before = a.report.total;
+        let fg = a.labels.iter().map(|&v| v != 0).collect::<Vec<_>>();
+        v.settings.conservative = true;
+        v.measure_grains().unwrap();
+        let b = v.grains.as_ref().unwrap();
+        assert!(b.report.total <= before && b.labels.iter().map(|&v| v != 0).eq(fg));
+        eprintln!(
+            "Verified guarded {} {} {} kept {}",
+            v.index,
+            before,
+            b.report.total,
+            b.report.particles.len()
+        );
+        v.settings.background = 24;
+        v.settings.adaptive = false;
+        v.start_recommended().unwrap();
+        v.finish_job().unwrap();
+        assert_eq!(v.settings.background, 24);
+        eprintln!(
+            "Verified background {} {}",
+            v.index,
+            v.grains.as_ref().unwrap().report.particles.len()
+        );
+    }
+}

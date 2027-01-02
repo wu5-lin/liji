@@ -4,15 +4,15 @@
 
 [Download desktop app](https://github.com/wu5-lin/liji/releases/latest) · [简体中文](README.zh-CN.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE) · [Report an issue](https://github.com/wu5-lin/liji/issues)
 
-## Liji Next v1.4.0 · Stable Rust desktop app
+## Liji Next v1.5.0 · Stable Rust desktop app
 
-[Download v1.4.0](https://github.com/wu5-lin/liji/releases/tag/v1.4.0) · [User guide](rust/README.md) · [Rust changelog](rust/CHANGELOG.md)
+[Download v1.5.0](https://github.com/wu5-lin/liji/releases/tag/v1.5.0) · [User guide](rust/README.md) · [Rust changelog](rust/CHANGELOG.md)
 
 Calibrate SEM panels, measure regions and geometry, review particle and grain segmentation, trace film thickness and compare sample groups offline. Includes bilingual controls, light and dark themes and HTML reports. Choose Setup.exe or the portable ZIP on Windows x64, or the matching arm64 or x64 archive on macOS and Linux. Windows builds are unsigned and macOS builds are not notarized.
 
 Save once to enable draft recovery. Keep your originals, save imported projects as new .lijn files and verify calibration, edits and field selection.
 
-New in 1.4.0 — segmentation recommendations, automatic multilayer profiles, grouping grades, radial distribution and reliability checks. [v1.3.0](https://github.com/wu5-lin/liji/releases/tag/v1.3.0)
+New in 1.5.0 — guarded grain boundaries, reduced oversegmentation and adjustable background leveling. [v1.4.0](https://github.com/wu5-lin/liji/releases/tag/v1.4.0)
 
 ## Python v0.8.0 · Legacy guide
 

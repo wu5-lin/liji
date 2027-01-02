@@ -1,5 +1,11 @@
 # Liji Next
 
+## Liji Next 1.5.0 · 抑制过分割与背景校正 / Guarded boundaries and illumination leveling
+
+- 新增「抑制过分割」模式，检查相邻分区的连接宽度及界面灰度差。新增 8/16 位局部背景校正、半径调节及参数模板支持。两项功能独立开启，旧项目默认沿用旧算法。
+- Guarded mode merges broad, weak interfaces after geodesic splitting. Leveling estimates the local background with a sliding window. Both run offline. Existing projects retain their algorithms. Use separate project copies when enabling new settings.
+- On [EMPS](https://github.com/by256/emps/tree/dd8f86d714894fd08f3db80041893982ce058dd6), the split-reference count fell from 410 to 238 vs standard watershed. Matches at IoU > 0.5 rose from 1,244 to 1,398. Mean foreground Dice fell from 0.6880 to 0.6811. Review weak boundaries before accepting merges.
+
 ## Liji Next 1.4.0 · 自适应分析与多层扫描 / Segmentation recommendations and stack profiles
 
 - 新增后台自动推荐、连续多层测厚、团聚候选分级、径向分布图及测量可信度检查。保留原有识别按钮和手动测厚。全程离线，无 AI。

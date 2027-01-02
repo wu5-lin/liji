@@ -1,5 +1,5 @@
 //! Padded distance markers and gradient-weighted multi-source geodesic growth.
-use crate::split::seeds;
+use crate::split::markers;
 use std::{cmp::Reverse, collections::BinaryHeap};
 pub(crate) fn partition(
     mask: &[u8],
@@ -7,8 +7,9 @@ pub(crate) fn partition(
     w: usize,
     n: usize,
     bits: u8,
+    conservative: bool,
 ) -> Option<Vec<u32>> {
-    let peaks = seeds(mask, w, n);
+    let (peaks, depth) = markers(mask, w, n, conservative);
     if peaks.len() < 2 {
         return None;
     }
@@ -53,6 +54,9 @@ pub(crate) fn partition(
     }
     if sizes[1..].iter().any(|&x| x < 8) || sizes[1..].iter().sum::<usize>() != n {
         return None;
+    }
+    if conservative {
+        crate::refine::consolidate(&mut labels, &depth, gray, w, bits);
     }
     Some(labels)
 }
@@ -110,6 +114,7 @@ mod tests {
             80,
             mask.iter().filter(|&&v| v != 0).count(),
             8,
+            false,
         )
         .unwrap();
         assert_eq!(labels.iter().max(), Some(&2));

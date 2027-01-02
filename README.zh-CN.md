@@ -4,15 +4,15 @@
 
 [下载桌面版](https://github.com/wu5-lin/liji/releases/latest) · [English](README.md) · [版本记录](CHANGELOG.md) · [MIT License](LICENSE) · [反馈问题](https://github.com/wu5-lin/liji/issues)
 
-## Liji Next v1.4.0 · Rust 正式版
+## Liji Next v1.5.0 · Rust 正式版
 
-[下载正式版](https://github.com/wu5-lin/liji/releases/tag/v1.4.0) · [使用说明](rust/README.md) · [Rust 版本记录](rust/CHANGELOG.md)
+[下载正式版](https://github.com/wu5-lin/liji/releases/tag/v1.5.0) · [使用说明](rust/README.md) · [Rust 版本记录](rust/CHANGELOG.md)
 
 本地完成 SEM 拆图与标定、ROI 和几何测量、粒径与晶粒统计、膜厚、二维孔隙分析、人工标注复核及多组样品对比。支持中英文、深浅主题和离线报告。Windows x64 选 Setup.exe 或便携 ZIP，macOS 和 Linux 按 CPU 选择 arm64 或 x64。Windows 未签名，macOS 未公证。
 
 首次使用请手动保存项目以启用草稿恢复。导入旧项目后请另存为 .lijn，复核标尺、手动修正和视野选择。保留原件。
 
-新增自动分割推荐、自动多层扫描、团聚分级、径向分布与可信度检查。[v1.3.0](https://github.com/wu5-lin/liji/releases/tag/v1.3.0)
+新增过分割抑制、晶界复核与可调半径背景校正。[v1.4.0](https://github.com/wu5-lin/liji/releases/tag/v1.4.0)
 
 ## Python v0.8.0 · 旧版使用说明
 

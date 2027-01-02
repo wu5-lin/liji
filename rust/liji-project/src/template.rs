@@ -1,4 +1,7 @@
 use super::*;
+fn zero(v: &usize) -> bool {
+    *v == 0
+}
 const FORMAT: &str = "liji-particle-template/1";
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -9,6 +12,10 @@ struct Plan {
     ws: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     geodesic: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    conservative: bool,
+    #[serde(default, skip_serializing_if = "zero")]
+    background: usize,
     border: bool,
     invert: bool,
     adaptive: bool,
@@ -37,8 +44,10 @@ impl Plan {
         {
             return Err("模板要求 0 ≤ 最小粒径 < 最大粒径 ≤ 1000000 µm，最多三位小数".into());
         }
-        Ok(Settings {
+        let settings = Settings {
             geodesic: self.geodesic,
+            conservative: self.conservative,
+            background: self.background,
             adaptive: self.adaptive,
             sensitivity: self.sensitivity,
             min_um: self.min_d,
@@ -47,7 +56,11 @@ impl Plan {
             dark: self.invert,
             split: self.ws,
             drop_border: self.border,
-        })
+        };
+        if !settings.valid_mode() {
+            return Err("Invalid refinement settings".into());
+        }
+        Ok(settings)
     }
 }
 pub fn read_template(path: &Path) -> Result<Settings, String> {
@@ -73,6 +86,8 @@ pub fn write_template(path: &Path, s: Settings) -> Result<(), String> {
         offset: s.offset,
         ws: s.split,
         geodesic: s.geodesic,
+        conservative: s.conservative,
+        background: s.background,
         border: s.drop_border,
         invert: s.dark,
         adaptive: s.adaptive,

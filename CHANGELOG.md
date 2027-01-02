@@ -1,6 +1,6 @@
 # Liji releases · 版本记录
 
-[Liji Next v1.4.0 · Rust 版本记录 / Rust changelog](rust/CHANGELOG.md)
+[Liji Next v1.5.0 · Rust 版本记录 / Rust changelog](rust/CHANGELOG.md)
 
 **Python 版历史 / Python release history**
 

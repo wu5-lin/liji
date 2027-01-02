@@ -79,16 +79,24 @@ fn smooth(mut data: Vec<f32>, w: usize) -> Vec<f32> {
     data
 }
 
-pub(crate) fn seeds(mask: &[u8], w: usize, area: usize) -> Vec<usize> {
+pub(crate) fn markers(mask: &[u8], w: usize, area: usize, keep: bool) -> (Vec<usize>, Vec<f32>) {
     if area == mask.len() {
-        return vec![];
+        return (vec![], vec![]);
     }
-    let h = mask.len() / w;
     let d = distance(mask, w);
     if !d.iter().any(|&x| x >= 4.) {
-        return vec![];
+        return (vec![], vec![]);
     }
-    let d = smooth(d, w);
+    let (raw, smoothed) = if keep {
+        let s = smooth(d.clone(), w);
+        (d, s)
+    } else {
+        (vec![], smooth(d, w))
+    };
+    (seeds(mask, w, area, smoothed), raw)
+}
+fn seeds(mask: &[u8], w: usize, area: usize, d: Vec<f32>) -> Vec<usize> {
+    let h = mask.len() / w;
     let mut values: Vec<_> = d.iter().copied().filter(|&v| v > 2.).collect();
     let radius = (area as f64 / std::f64::consts::PI).sqrt();
     let typical = if values.is_empty() {
@@ -148,7 +156,7 @@ pub fn watershed(mask: &mut [u8], w: usize, area: usize) -> bool {
     if w < 3 || h < 3 {
         return false;
     }
-    let points = seeds(mask, w, area);
+    let (points, _) = markers(mask, w, area, false);
     if points.len() < 2 {
         return false;
     }

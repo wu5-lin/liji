@@ -1,6 +1,35 @@
-# Liji Next v1.4.0
+# Liji Next v1.5.0
 
 An offline Windows, macOS and Linux application for calibrated microscopy, particle analysis, reversible edits and multi-field comparison. The new Cargo workspace is independent of the Python desktop app and the earlier Rust Lab experiments. The installer uses a separate application directory. Windows builds are unsigned. macOS bundles have a local ad hoc signature and are not notarized.
+
+## Liji Next 1.5.0 · 抑制过分割与背景校正 / Guarded boundaries and illumination leveling
+
+- 新增「抑制过分割」模式，检查相邻分区的连接宽度及界面灰度差。新增 8/16 位局部背景校正、半径调节及参数模板支持。两项功能独立开启，旧项目默认沿用旧算法。
+- Guarded mode merges broad, weak interfaces after geodesic splitting. Leveling estimates the local background with a sliding window. Both run offline. Existing projects retain their algorithms. Use separate project copies when enabling new settings.
+- On [EMPS](https://github.com/by256/emps/tree/dd8f86d714894fd08f3db80041893982ce058dd6), the split-reference count fell from 410 to 238 vs standard watershed. Matches at IoU > 0.5 rose from 1,244 to 1,398. Mean foreground Dice fell from 0.6880 to 0.6811. Review weak boundaries before accepting merges.
+
+### 推荐操作 / Workflow
+
+1. **颗粒与晶界** 中先确定亮暗目标、标尺和粒径范围，使用原参数识别并保存项目副本。开启「拆分粘连」，选择「抑制过分割」后点击「识别颗粒」。结果需复核，尤其注意细颈、真实低对比晶界和相连的大区域。算法对比窗口中的 B 侧沿用当前的抑制设置。
+2. 对照明不均的图像，选择「背景校正」。半径从 24 px 起，建议略大于目标半径且小于背景变化尺度。正偏移提高所需局部反差。此模式的「自动推荐并识别」只推荐亮暗方向，阈值偏移重置为零。大而均匀的颗粒可能仅剩轮廓，遇到这种情况可增大半径或改回全局模式。
+3. 查看橙色接触界和青色外缘。直接接触与单像素间隙统计受分离算法影响，跨样品比较时请固定模式、半径和粒径范围。如果提取的是晶界线，请勿将线的连通域数量当成晶粒数。
+
+**Guarded** uses the same geodesic basins as the previous enhanced mode. For each pair sharing pixel edges, it compares the maximum neck depth to the smaller peak distance and the mean absolute intensity step across the interface. It joins qualifying pairs transitively (depth ratio ≥0.82 and step <12 on 8-bit or <3,084 on 16-bit). These are empirical settings, sensitive to bit depth utilization and texture. Inspect potential false merges. Foreground is conserved before particle filters. Switching from standard watershed can increase the retained count.
+
+**Leveling** uses the signed contrast of the blurred image against a cropped square window of radius 4–512 px. Excluded pixels do not enter the local mean. Otsu is applied to the positive residual with a user offset. Window sums use column buffers. New mode choices are saved with projects and templates. The previous global and Gaussian modes remain available. Leveling can lose broad interiors. Use it selectively.
+
+### 交叉验证 / Cross-checks
+
+Run the EMPS example below. Its diagnostics array follows the table order. All four runs use the same recommended polarity. Leveling uses R=24 px, zero offset and standard splitting. No size limits or border rejection were applied. Each overlap covering ≥10% of a reference instance is a link. Two or more links from one reference flag a possible split. Extra links per prediction flag possible merges. A match requires IoU strictly above 0.5. These diagnostics do not establish physical measurement accuracy.
+
+| Mode | Split references | Extra merge links | IoU matches | Mean foreground Dice |
+|---|---:|---:|---:|---:|
+| Standard | 410 | 268 | 1,244 | 0.6880 |
+| Geodesic | 439 | 209 | 1,282 | 0.6807 |
+| Guarded | 238 | 237 | 1,398 | 0.6811 |
+| Leveling | 315 | 30 | 783 | 0.4295 |
+
+On 20 NanoAnalyzer pairs (source below), standard and guarded Dice were 0.5346 and 0.5384. Leveling reached 0.4544. On two [NIST GSAT examples](https://github.com/usnistgov/grain-size-analysis-tools/tree/850374de7460095d9e6fe41a118dc7ca981c0ee8/ex_segmentation), standard → leveling agreement with the supplied segmented images changed from 0.7500 to 0.8836 for highlighted steel and 0.2888 to 0.3372 for titanium alloy. These are algorithm comparisons with binary segmentation outputs, not independent grain labels. Convert each TIFF to grayscale and the corresponding *_segmented.tif to binary 0/1 16-bit PNG using the EMPS folder layout. Evaluate foreground overlap only for binary references.
 
 ## Liji Next 1.4.0 · 自适应分析与多层扫描 / Segmentation recommendations and stack profiles
 
@@ -194,7 +223,7 @@ Use the Materials panel for number-weighted grain equivalent diameters after seg
 
 ## Build and verify
 
-Use a recent stable Rust toolchain and Python 3 on the target platform. Windows x64 packaging requires NSIS 3. On macOS (Apple Silicon or Intel) extract the ZIP and open Liji Next.app. On Linux (x64 or arm64) install Noto Sans CJK, a desktop portal and OpenGL, extract the tar.gz and launch Liji-Next/liji-next. The GitHub Actions workflow lists build dependencies. Each build creates an archive and SHA256SUMS.txt under dist/liji-next/v1.4.0. Test input and reports stay local. Do not commit projects or original images.
+Use a recent stable Rust toolchain and Python 3 on the target platform. Windows x64 packaging requires NSIS 3. On macOS (Apple Silicon or Intel) extract the ZIP and open Liji Next.app. On Linux (x64 or arm64) install Noto Sans CJK, a desktop portal and OpenGL, extract the tar.gz and launch Liji-Next/liji-next. The GitHub Actions workflow lists build dependencies. Each build creates an archive and SHA256SUMS.txt under dist/liji-next/v1.5.0. Test input and reports stay local. Do not commit projects or original images.
 
 ```powershell
 cargo test --manifest-path rust/Cargo.toml --workspace --release --locked

@@ -7,6 +7,10 @@ use std::f64::consts::PI;
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq)]
 pub struct Settings {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub conservative: bool,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub background: usize,
     pub min_um: f64,
     pub max_um: f64,
     pub offset: i32,
@@ -20,6 +24,9 @@ pub struct Settings {
     pub sensitivity: bool,
     pub drop_border: bool,
 }
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -29,6 +36,8 @@ impl Default for Settings {
             dark: false,
             split: true,
             geodesic: false,
+            conservative: false,
+            background: 0,
             adaptive: false,
             sensitivity: false,
             drop_border: true,
@@ -324,12 +333,12 @@ fn segment_impl(
     mut mask: Vec<u8>,
     w: usize,
     split: bool,
-    enhanced: Option<(&[u16], u8)>,
+    enhanced: Option<(&[u16], u8, bool)>,
 ) -> (Vec<u32>, usize) {
     let mut labels = vec![0u32; mask.len()];
     let mut count = 0;
     visit(&mut mask, w, 1, true, |q| {
-        if let Some((gray, bits)) = enhanced {
+        if let Some((gray, bits, conservative)) = enhanced {
             if q.len() >= 100 {
                 let [x, y, r, b] = bounds(q, w);
                 let stride = r - x + 2;
@@ -342,9 +351,14 @@ fn segment_impl(
                         part[local(i)] = 1;
                         levels[local(i)] = gray[i];
                     }
-                    if let Some(ids) =
-                        crate::boundary::partition(&part, &levels, stride, q.len(), bits)
-                    {
+                    if let Some(ids) = crate::boundary::partition(
+                        &part,
+                        &levels,
+                        stride,
+                        q.len(),
+                        bits,
+                        conservative,
+                    ) {
                         let start = count;
                         for &i in q {
                             labels[i] = start + ids[local(i)];
@@ -450,7 +464,15 @@ pub fn analyze(
             }
         }
     }
-    let (mut binary, threshold) = binary(&gray, f.w, s, f.bits)?;
+    if !s.valid_mode() {
+        return Err("Invalid refinement parameters / 请检查分割选项");
+    }
+    let (mut binary, threshold) = if s.background > 0 {
+        let filtered = blur(&gray, f.w);
+        crate::refine::level(&filtered, f.w, f.bits, mask, s.dark, s.background, s.offset)?
+    } else {
+        binary(&gray, f.w, s, f.bits)?
+    };
     // Keep the mean fill for preprocessing parity, but never seed or grow through annotations.
     if s.geodesic {
         if !s.split {
@@ -468,7 +490,7 @@ pub fn analyze(
         binary,
         f.w,
         s.split,
-        (s.split && s.geodesic).then_some((&gray, f.bits)),
+        (s.split && s.geodesic).then_some((&gray, f.bits, s.conservative)),
     );
     Ok(measure(f, gray, labels, scale, s, threshold, total))
 }
@@ -657,6 +679,13 @@ impl Report {
             )?;
         }
         writer.flush()
+    }
+}
+
+impl Settings {
+    pub fn valid_mode(&self) -> bool {
+        (!self.conservative || (self.geodesic && self.split))
+            && (self.background == 0 || (!self.adaptive && (4..=512).contains(&self.background)))
     }
 }
 

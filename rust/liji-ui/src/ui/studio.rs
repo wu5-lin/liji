@@ -251,6 +251,7 @@ impl Lab {
                     Settings {
                         split: true,
                         geodesic,
+                        conservative: settings.conservative && geodesic,
                         ..settings
                     },
                 )?;
@@ -509,7 +510,15 @@ impl Lab {
                     .inner_margin(9)
                     .show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
-                        ui.label(RichText::new(t(METHODS[i])).strong().color(ink()));
+                        ui.label(
+                            RichText::new(if c.report.settings.conservative {
+                                lang("B   保守晶界", "B   Guarded boundaries")
+                            } else {
+                                t(METHODS[i])
+                            })
+                            .strong()
+                            .color(ink()),
+                        );
                         ui.label(bi_format!(
                             "保留 {} / {}   ·   触边 {}",
                             "Kept {} / {}   ·   Border {}",
@@ -591,7 +600,11 @@ impl Lab {
                                 ui.label(
                                     RichText::new(format!(
                                         "{}    ·    N = {}",
-                                        t(METHODS[i]),
+                                        if c.report.settings.conservative {
+                                            lang("B   保守晶界", "B   Guarded boundaries")
+                                        } else {
+                                            t(METHODS[i])
+                                        },
                                         c.report.particles.len()
                                     ))
                                     .color(Color32::WHITE)

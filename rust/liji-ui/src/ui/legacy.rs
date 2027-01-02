@@ -294,6 +294,8 @@ pub(super) fn import_revision(path: &Path, revision: usize) -> Result<Workspace,
         }
         v.settings = Settings {
             geodesic: false,
+            background: 0,
+            conservative: false,
             adaptive: s.adaptive,
             sensitivity: s.sensitivity,
             min_um: s.min_d,

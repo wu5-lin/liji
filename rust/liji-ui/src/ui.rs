@@ -484,37 +484,20 @@ impl Lab {
                 );
                 ui.label("µm");
             });
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut s.adaptive, t("自适应 · 8 位"));
-                if s.adaptive {
-                    ui.checkbox(&mut s.dark, t("反相（亮颗粒）"));
-                    return;
+            refinement::controls(ui, s);
+            let tip = lang(
+                "比较全局偏移和局部高斯。开启背景校正时只推荐目标明暗。",
+                "Compare global and Gaussian masks. With leveling, only polarity is recommended.",
+            );
+            if ui
+                .button(lang("自动推荐并识别", "Recommend & detect"))
+                .on_hover_text(tip)
+                .clicked()
+            {
+                if let Err(e) = self.start_recommended() {
+                    self.note = e;
                 }
-                ui.label(t("阈值偏移"))
-                    .on_hover_text(t("按原始位深的灰度单位调整"));
-                ui.add(egui::DragValue::new(&mut s.offset).range(-255..=255));
-                ui.checkbox(&mut s.dark, t("暗色颗粒"));
-            });
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut s.split, t("拆分粘连"));
-                ui.checkbox(&mut s.drop_border, t("排除触边"));
-            });
-            ui.checkbox(&mut s.sensitivity, t("批量导出时复算全局阈值 ±1"));
-            if s.split {
-                ui.checkbox(&mut s.geodesic, t("晶界增强 · 保留粘连区面积"));
-            } else {
-                s.geodesic = false;
             }
-            if s.geodesic {
-                ui.horizontal(|ui| {
-                    ui.colored_label(warn(), t("橙色 · 候选接触界"));
-                    ui.colored_label(accent(), t("青色 · 外缘"));
-                });
-            }
-let tip=lang("比较全局偏移和局部高斯，保留粒径及拆分设置","Compare global offsets and local Gaussian masks. Keep size and splitting settings.");
-if ui.button(lang("自动推荐并识别","Recommend & detect")).on_hover_text(tip).clicked(){
- if let Err(e)=self.start_recommended(){self.note=e;}
-}
             if before != (self.settings, self.grain_mask) {
                 self.changes.clear();
                 self.picks.clear();
@@ -562,7 +545,9 @@ if ui.button(lang("自动推荐并识别","Recommend & detect")).on_hover_text(t
             "分割区域 {}   ·   阈值 {}",
             "Regions {}   ·   Threshold {}",
             r.total,
-            if r.settings.adaptive {
+            if r.settings.background > 0 {
+                format!("Δ{} · R {} px", r.threshold, r.settings.background)
+            } else if r.settings.adaptive {
                 t("局部高斯 51 / C=15").into()
             } else {
                 r.threshold.to_string()
@@ -1844,6 +1829,13 @@ impl Lab {
                     self.mask = true;
                     if dir.join("particles.flag").exists() {
                         self.grain_view = true;
+                        if dir.join("guard.flag").exists() {
+                            self.settings.conservative = true;
+                            self.settings.geodesic = true;
+                        }
+                        if dir.join("level.flag").exists() {
+                            self.settings.background = 24;
+                        }
                         if dir.join("enhance.flag").exists() {
                             self.settings.geodesic = true;
                         }
@@ -2124,6 +2116,7 @@ mod legacy;
 mod materials;
 mod quality;
 mod quantitative;
+mod refinement;
 mod review;
 mod session;
 mod spatial;

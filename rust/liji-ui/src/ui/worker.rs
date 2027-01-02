@@ -147,9 +147,9 @@ impl Lab {
                 let best = particles::recommend(&f, b.as_deref())
                     .ok_or("Insufficient contrast / 对比度不足")?;
                 Settings {
-                    adaptive: best.adaptive,
-                    dark: best.dark,
-                    offset: best.offset,
+                    adaptive: s.background == 0 && best.adaptive,
+                    dark: best.dark ^ (s.background != 0 && best.adaptive),
+                    offset: if s.background == 0 { best.offset } else { 0 },
                     ..s
                 }
             } else {
@@ -178,7 +178,9 @@ impl Lab {
                 self.settings = a.report.settings;
                 self.install_analysis(*a);
                 if auto {
-                    let method = if self.settings.adaptive {
+                    let method = if self.settings.background > 0 {
+                        lang("局部背景", "Local background")
+                    } else if self.settings.adaptive {
                         "Gaussian"
                     } else {
                         "Otsu"
